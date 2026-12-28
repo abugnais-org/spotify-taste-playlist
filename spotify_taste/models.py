@@ -34,6 +34,7 @@ class Track:
     artists: tuple[str, ...]
     album: str = ""
     url: str = ""
+    added_at: str = ""
 
     @property
     def primary_artist(self) -> str:

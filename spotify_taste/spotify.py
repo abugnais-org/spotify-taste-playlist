@@ -14,7 +14,7 @@ MAX_PLAYLIST_ADD_BATCH = 100
 MAX_RETRIES = 3
 
 
-def _parse_track(raw: dict[str, Any] | None) -> Track | None:
+def _parse_track(raw: dict[str, Any] | None, added_at: str = "") -> Track | None:
     if not raw or raw.get("is_local"):
         return None
     track_id = raw.get("id")
@@ -34,6 +34,7 @@ def _parse_track(raw: dict[str, Any] | None) -> Track | None:
         artists=artists,
         album=str(album_obj.get("name", "")),
         url=str(external_urls.get("spotify", "")),
+        added_at=added_at,
     )
 
 
@@ -132,7 +133,11 @@ class SpotifyClient:
         while next_url:
             page = self._request("GET", next_url)
             for item in page.get("items", []):
-                parsed = _parse_track(item.get("track") if isinstance(item, dict) else None)
+                is_dict = isinstance(item, dict)
+                parsed = _parse_track(
+                    item.get("track") if is_dict else None,
+                    added_at=str(item.get("added_at") or "") if is_dict else "",
+                )
                 if parsed is not None:
                     tracks.append(parsed)
             next_url = page.get("next")

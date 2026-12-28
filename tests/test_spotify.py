@@ -39,11 +39,24 @@ class SpotifyClientTest(unittest.TestCase):
         def fake_open(req, timeout=30):
             calls.append(req.full_url)
             if "offset=50" in req.full_url:
-                return _FakeResponse({"items": [{"track": _raw_track("2", "B", "Art2")}], "next": None})
+                return _FakeResponse(
+                    {
+                        "items": [
+                            {
+                                "track": _raw_track("2", "B", "Art2"),
+                                "added_at": "2025-06-07T08:09:10Z",
+                            }
+                        ],
+                        "next": None,
+                    }
+                )
             return _FakeResponse(
                 {
                     "items": [
-                        {"track": _raw_track("1", "A", "Art1")},
+                        {
+                            "track": _raw_track("1", "A", "Art1"),
+                            "added_at": "2024-01-02T03:04:05Z",
+                        },
                         {"track": {"id": "local", "uri": "local", "name": "L", "is_local": True}},
                     ],
                     "next": "https://api.spotify.com/v1/me/tracks?limit=50&offset=50",
@@ -53,6 +66,10 @@ class SpotifyClientTest(unittest.TestCase):
         client = SpotifyClient("tok", opener=fake_open)
         tracks = client.get_all_liked_tracks()
         self.assertEqual([t.id for t in tracks], ["1", "2"])
+        self.assertEqual(
+            [t.added_at for t in tracks],
+            ["2024-01-02T03:04:05Z", "2025-06-07T08:09:10Z"],
+        )
         self.assertEqual(len(calls), 2)
 
     def test_search_track_enforces_limit_cap_and_matches_artist(self):
