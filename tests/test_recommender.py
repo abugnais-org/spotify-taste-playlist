@@ -1,11 +1,13 @@
 import io
 import json
+import random
 import unittest
 from urllib.error import HTTPError
 
 from spotify_taste.models import Suggestion, Track
 from spotify_taste.recommender import (
     _post_json,
+    build_prompt,
     call_gemini,
     call_openai,
     generate_unique_tracks,
@@ -56,6 +58,75 @@ class RecommenderTest(unittest.TestCase):
         self.assertEqual(len(sampled), 5)
         self.assertEqual(len({t.id for t in sampled}), 5)
         self.assertTrue(all(t in tracks for t in sampled))
+
+    def test_sample_tracks_same_seed_reproducible(self):
+        tracks = [Track(id=str(i), uri=f"u{i}", name=f"T{i}", artists=("A",)) for i in range(100)]
+        first = sample_tracks(tracks, 5, rng=random.Random(42))
+        second = sample_tracks(tracks, 5, rng=random.Random(42))
+        self.assertEqual([t.id for t in first], [t.id for t in second])
+
+    def test_build_prompt_theme_and_avoid_sections(self):
+        liked = [Track(id="1", uri="u1", name="Liked Song", artists=("Liked Artist",))]
+        prompt = build_prompt(
+            liked,
+            3,
+            theme="rainy Sunday",
+            avoid_artists=["Bad Artist", "Worse Artist"],
+        )
+        self.assertIn(
+            "Theme for this run: rainy Sunday. Prefer songs fitting this theme.", prompt
+        )
+        self.assertIn(
+            "Avoid these artists - do NOT recommend songs by them: Bad Artist, Worse Artist",
+            prompt,
+        )
+
+    def test_build_prompt_omits_theme_and_avoid_by_default(self):
+        liked = [Track(id="1", uri="u1", name="Liked Song", artists=("Liked Artist",))]
+        prompt = build_prompt(liked, 3)
+        self.assertNotIn("Theme for this run:", prompt)
+        self.assertNotIn("Avoid these artists", prompt)
+
+    def test_generate_unique_tracks_skips_avoided_artist(self):
+        liked = [Track(id="liked1", uri="u:liked1", name="Already Liked", artists=("Artist X",))]
+        search_map = {
+            ("Avoided Song", "Bad Artist"): Track(
+                id="bad1", uri="u:bad1", name="Avoided Song", artists=("Bad Artist",)
+            ),
+            ("Fresh Song", "Good Artist"): Track(
+                id="good1", uri="u:good1", name="Fresh Song", artists=("Good Artist",)
+            ),
+        }
+
+        def fake_suggest(prompt, **kwargs):
+            return [
+                Suggestion("Avoided Song", "Bad Artist", "skip me"),
+                Suggestion("Fresh Song", "Good Artist", "keep me"),
+            ]
+
+        selected, _ = generate_unique_tracks(
+            liked,
+            _FakeSearcher(search_map),
+            provider="gemini",
+            api_key="k",
+            model="m",
+            target_count=1,
+            suggest_fn=fake_suggest,
+            avoid_artists=["Bad Artist"],
+        )
+        self.assertEqual([t.id for t in selected], ["good1"])
+
+    def test_call_gemini_uses_temperature(self):
+        captured = {}
+
+        def fake_open(req, timeout=90):
+            captured["payload"] = json.loads(req.data.decode("utf-8"))
+            return _FakeResponse(
+                {"candidates": [{"content": {"parts": [{"text": '{"recommendations": []}'}]}}]}
+            )
+
+        call_gemini("hi", api_key="k", model="m", temperature=0.5, opener=fake_open)
+        self.assertEqual(captured["payload"]["generationConfig"]["temperature"], 0.5)
 
     def test_post_json_retries_503_then_succeeds(self):
         calls = []

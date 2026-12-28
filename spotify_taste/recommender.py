@@ -3,11 +3,11 @@ import json
 import random
 import re
 import time
-from typing import Any, Callable, Protocol
+from typing import Any, Callable, Protocol, Sequence
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from .models import Suggestion, Track
+from .models import Suggestion, Track, normalize_text
 
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 OPENAI_CHAT_URL = "https://api.openai.com/v1/chat/completions"
@@ -23,11 +23,14 @@ class TrackSearcher(Protocol):
     def search_track(self, title: str, artist: str, limit: int = 5) -> Track | None: ...
 
 
-def sample_tracks(tracks: list[Track], max_items: int) -> list[Track]:
+def sample_tracks(
+    tracks: list[Track], max_items: int, rng: random.Random | None = None
+) -> list[Track]:
     """Return a random fixed-size sample of the library when it exceeds max_items."""
     if max_items <= 0 or len(tracks) <= max_items:
         return list(tracks)
-    return random.sample(list(tracks), max_items)
+    sampler = rng if rng is not None else random
+    return sampler.sample(list(tracks), max_items)
 
 
 def build_prompt(
@@ -36,11 +39,24 @@ def build_prompt(
     *,
     excluded_suggestions: list[Suggestion] | None = None,
     max_liked_in_prompt: int = 250,
+    rng: random.Random | None = None,
+    theme: str | None = None,
+    avoid_artists: Sequence[str] | None = None,
 ) -> str:
     artist_counts = Counter(t.primary_artist for t in liked_tracks if t.primary_artist)
     top_artists = ", ".join(f"{name} ({n})" for name, n in artist_counts.most_common(25))
-    sampled = sample_tracks(liked_tracks, max_liked_in_prompt)
+    sampled = sample_tracks(liked_tracks, max_liked_in_prompt, rng=rng)
     liked_lines = "\n".join(f"- {t.display()}" for t in sampled)
+
+    theme_section = (
+        f"Theme for this run: {theme}. Prefer songs fitting this theme.\n\n" if theme else ""
+    )
+    avoid_section = (
+        "Avoid these artists - do NOT recommend songs by them: "
+        f"{', '.join(avoid_artists)}\n\n"
+        if avoid_artists
+        else ""
+    )
 
     exclude_section = ""
     if excluded_suggestions:
@@ -61,6 +77,7 @@ def build_prompt(
         "- Favor discovering fresh songs and related artists over just repeating the same top hits.\n"
         "- Use exact official song titles and primary artist names so Spotify search finds them.\n"
         "- Return JSON only, with no markdown fences or extra prose.\n\n"
+        f"{theme_section}{avoid_section}"
         f"Top liked artists (from {len(liked_tracks)} total liked songs): {top_artists}\n\n"
         f"Liked Songs sample ({len(sampled)} of {len(liked_tracks)}):\n"
         f"{liked_lines}"
@@ -146,12 +163,13 @@ def call_gemini(
     api_key: str,
     model: str,
     opener: Callable[..., Any] = urlopen,
+    temperature: float = 0.9,
 ) -> str:
     url = f"{GEMINI_API_BASE}/{model}:generateContent"
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {
-            "temperature": 0.9,
+            "temperature": temperature,
             "responseMimeType": "application/json",
         },
     }
@@ -178,10 +196,11 @@ def call_openai(
     api_key: str,
     model: str,
     opener: Callable[..., Any] = urlopen,
+    temperature: float = 0.9,
 ) -> str:
     payload = {
         "model": model,
-        "temperature": 0.9,
+        "temperature": temperature,
         "response_format": {"type": "json_object"},
         "messages": [
             {
@@ -214,11 +233,16 @@ def request_suggestions(
     api_key: str,
     model: str,
     opener: Callable[..., Any] = urlopen,
+    temperature: float = 0.9,
 ) -> list[Suggestion]:
     if provider == "gemini":
-        raw_text = call_gemini(prompt, api_key=api_key, model=model, opener=opener)
+        raw_text = call_gemini(
+            prompt, api_key=api_key, model=model, opener=opener, temperature=temperature
+        )
     elif provider == "openai":
-        raw_text = call_openai(prompt, api_key=api_key, model=model, opener=opener)
+        raw_text = call_openai(
+            prompt, api_key=api_key, model=model, opener=opener, temperature=temperature
+        )
     else:
         raise RuntimeError(f"Unsupported LLM provider: {provider!r}")
     return parse_suggestions(raw_text)
@@ -235,10 +259,16 @@ def generate_unique_tracks(
     max_liked_in_prompt: int = 250,
     suggest_fn: Callable[..., list[Suggestion]] = request_suggestions,
     on_status: Callable[[str], None] | None = None,
+    seed: int | None = None,
+    temperature: float = 0.9,
+    theme: str | None = None,
+    avoid_artists: Sequence[str] | None = None,
 ) -> tuple[list[Track], dict[str, str]]:
     """Ask the LLM for recommendations and resolve target_count tracks not in liked_tracks."""
     liked_ids = {t.id for t in liked_tracks}
     liked_keys = {t.dedup_key for t in liked_tracks}
+    rng = random.Random(seed) if seed is not None else None
+    avoid_norm = {normalize_text(a) for a in avoid_artists or ()}
 
     selected: list[Track] = []
     reasons: dict[str, str] = {}
@@ -261,12 +291,19 @@ def generate_unique_tracks(
             ask_count,
             excluded_suggestions=tried_suggestions or None,
             max_liked_in_prompt=max_liked_in_prompt,
+            rng=rng,
+            theme=theme,
+            avoid_artists=avoid_artists,
         )
-        suggestions = suggest_fn(prompt, provider=provider, api_key=api_key, model=model)
+        suggestions = suggest_fn(
+            prompt, provider=provider, api_key=api_key, model=model, temperature=temperature
+        )
 
         for suggestion in suggestions:
             if len(selected) >= target_count:
                 break
+            if normalize_text(suggestion.artist) in avoid_norm:
+                continue
             if suggestion.dedup_key in liked_keys or suggestion.dedup_key in tried_keys:
                 continue
             tried_keys.add(suggestion.dedup_key)
