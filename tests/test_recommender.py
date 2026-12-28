@@ -368,6 +368,23 @@ class RecommenderTest(unittest.TestCase):
             '"playlist_description": "One short sentence describing the playlist"',
             prompt,
         )
+    def test_build_prompt_includes_excluded_genres_rule(self):
+        prompt = build_prompt(
+            [Track(id="1", uri="u1", name="Song", artists=("Artist",))],
+            3,
+            exclude_genres=["rap", "hip-hop"],
+        )
+        self.assertIn(
+            "Do NOT recommend songs from these genres or related subgenres: rap, hip-hop",
+            prompt,
+        )
+        self.assertIn("hip-hop = hip hop = hiphop", prompt)
+        self.assertNotIn(
+            "excluded genres",
+            build_prompt(
+                [Track(id="1", uri="u1", name="Song", artists=("Artist",))], 3
+            ),
+        )
 
     def test_sample_artists_is_seeded_and_bounded(self):
         tracks = []

@@ -130,9 +130,17 @@ def build_prompt(
     new_artist_ratio: float = 0.5,
     bpm_min: int | None = None,
     bpm_max: int | None = None,
+    exclude_genres: Sequence[str] | None = None,
 ) -> str:
     known_pct = round((1.0 - new_artist_ratio) * 100)
     new_pct = round(new_artist_ratio * 100)
+    genre_rule = ""
+    if exclude_genres:
+        genre_rule = (
+            "- Do NOT recommend songs from these genres or related subgenres: "
+            f"{', '.join(exclude_genres)}. Treat spelling, spacing, and hyphen variants "
+            "(e.g. hip-hop = hip hop = hiphop) as the same genre.\n"
+        )
     bpm_rule = ""
     if bpm_min is not None and bpm_max is not None:
         bpm_rule = (
@@ -193,6 +201,7 @@ def build_prompt(
         f"- Artist mix: aim for about {new_pct}% of songs by artists NOT in Liked Songs (new artists that fit the user's taste) and {known_pct}% by artists already in Liked Songs.\n"
         "- Give the playlist a short, catchy name in playlist_name that fits the recommended songs (do not include a date).\n"
         "- Write a one-sentence playlist_description that captures the playlist's sound or mood (do not include a date).\n"
+        f"{genre_rule}"
         f"{bpm_rule}"
         "- Use exact official song titles and primary artist names so Spotify search finds them.\n"
         "- Return JSON only, with no markdown fences or extra prose.\n\n"
@@ -494,6 +503,7 @@ def generate_unique_tracks(
     max_track_minutes: float | None = None,
     bpm_min: int | None = None,
     bpm_max: int | None = None,
+    exclude_genres: Sequence[str] | None = None,
 ) -> tuple[list[Track], dict[str, str], str | None, str | None]:
     """Ask the LLM for recommendations and resolve target_count tracks not in liked_tracks.
 
@@ -542,6 +552,7 @@ def generate_unique_tracks(
             new_artist_ratio=new_artist_ratio,
             bpm_min=bpm_min,
             bpm_max=bpm_max,
+            exclude_genres=exclude_genres,
         )
         response = suggest_fn(
             prompt, provider=provider, api_key=api_key, model=model, temperature=temperature

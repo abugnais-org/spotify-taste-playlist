@@ -173,6 +173,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="Only include tracks released in or before this year.",
     )
     parser.add_argument(
+        "--exclude-genre",
+        action="append",
+        default=None,
+        metavar="GENRE",
+        help="Exclude a genre/style, e.g. rap or hip-hop (repeatable).",
+    )
+    parser.add_argument(
         "--max-track-minutes",
         type=float,
         default=None,
@@ -297,6 +304,7 @@ def _run_metadata(
         "min_year": args.min_year,
         "max_year": args.max_year,
         "max_track_minutes": args.max_track_minutes,
+        "exclude_genres": args.exclude_genre,
         "bpm_min": args.bpm_min,
         "bpm_max": args.bpm_max,
         "imported_playlists": args.import_playlist,
@@ -530,6 +538,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             min_year=args.min_year,
             max_year=args.max_year,
             max_track_minutes=args.max_track_minutes,
+            exclude_genres=args.exclude_genre,
             bpm_min=args.bpm_min,
             bpm_max=args.bpm_max,
         )

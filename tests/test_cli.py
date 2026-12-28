@@ -176,6 +176,16 @@ class CliTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("--bpm-min", stderr.getvalue())
 
+    def test_exclude_genre_flags_reach_generation(self):
+        code, mock_gen, _, _, _, _ = self._invoke_cli(
+            [
+                "--count", "1", "--name", "My Finds",
+                "--exclude-genre", "rap", "--exclude-genre", "hip-hop",
+            ]
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(mock_gen.call_args.kwargs["exclude_genres"], ["rap", "hip-hop"])
+
     def test_ai_description_used_by_default(self):
         code, _, mock_build, _, _, _ = self._invoke_cli(
             ["--count", "1"], generated_description="Warm soul and sharp boom-bap."
