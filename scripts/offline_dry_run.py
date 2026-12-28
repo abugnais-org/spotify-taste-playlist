@@ -97,9 +97,50 @@ def main(argv: list[str] | None = None) -> int:
     def make_offline_client(_access_token: str) -> OfflineSpotifyClient:
         return OfflineSpotifyClient(liked_tracks)
 
+    original_refine = cli._refined_prompt_sample
+
+    def refine_with_preview(liked_tracks, *, store, provider, api_key, model, args):
+        result = original_refine(
+            liked_tracks,
+            store=store,
+            provider=provider,
+            api_key=api_key,
+            model=model,
+            args=args,
+        )
+        if result is not None:
+            pool_limit = max(
+                1, int(args.max_liked_in_prompt * cli.REFINE_CURATED_RATIO)
+            )
+            cache_key = cli._refine_cache_key(
+                liked_tracks,
+                vibe=args.vibe,
+                prefer_genres=args.prefer_genre,
+                exclude_genres=args.exclude_genre,
+                limit=pool_limit,
+                provider=provider,
+                model=model,
+                temperature=args.temperature,
+            )
+            by_id = {track.id: track for track in liked_tracks}
+            try:
+                curated_ids = store.get_sample_cache(cache_key) or []
+            except (OSError, sqlite3.Error):
+                curated_ids = []
+            curated = [
+                by_id[track_id] for track_id in curated_ids if track_id in by_id
+            ][:pool_limit]
+            if not curated:
+                curated = result[:pool_limit]
+            print(f"\nRefined Liked Songs list ({len(curated)} curated):")
+            for idx, track in enumerate(curated, start=1):
+                print(f"{idx:2d}. {track.display()}")
+        return result
+
     with (
         patch.object(cli, "get_access_token", return_value="offline-token"),
         patch.object(cli, "SpotifyClient", make_offline_client),
+        patch.object(cli, "_refined_prompt_sample", side_effect=refine_with_preview),
         # Synthetic resolutions must never pollute the real search cache.
         patch.object(
             cli.TasteStore,

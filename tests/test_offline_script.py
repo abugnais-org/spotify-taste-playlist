@@ -83,6 +83,51 @@ class OfflineDryRunScriptTest(unittest.TestCase):
             self.liked,
         )
 
+    def test_prints_refined_list_and_final_selection(self):
+        liked = [
+            Track(
+                id=f"l{i}",
+                uri=f"spotify:track:l{i}",
+                name=f"Liked {i}",
+                artists=(f"Artist {i}",),
+            )
+            for i in range(5)
+        ]
+        self.store.put_liked_tracks_cache(liked)
+        rec = Track(id="r1", uri="spotify:track:r1", name="New Song", artists=("New Art",))
+        seen = {}
+
+        def fake_generate(liked_tracks, searcher, **kwargs):
+            seen["override"] = kwargs["sample_override"]
+            return [rec], {}, "Offline Mix", "Offline description"
+
+        with (
+            patch.object(cli.AppConfig, "from_env", return_value=self._fake_config()),
+            patch.object(cli, "get_access_token", return_value="tok"),
+            patch.object(cli, "select_liked_tracks", return_value=[liked[4]]) as mock_refine,
+            patch.object(cli, "generate_unique_tracks", side_effect=fake_generate),
+            patch("sys.stdout", new=io.StringIO()) as stdout,
+            patch("sys.stderr", new=io.StringIO()) as stderr,
+        ):
+            code = self.script.main(
+                [
+                    "--count", "1", "--vibe", "running",
+                    "--max-liked-in-prompt", "3",
+                    "--artifacts-dir", str(self.artifacts_dir),
+                ]
+            )
+
+        self.assertEqual(code, 0, stderr.getvalue())
+        mock_refine.assert_called_once()
+        override = seen["override"]
+        self.assertEqual(len(override), 3)
+        self.assertEqual(override[0].id, "l4")
+        out = stdout.getvalue()
+        self.assertIn("Refined Liked Songs list (1 curated):", out)
+        self.assertIn("1. Artist 4 - Liked 4", out)
+        self.assertIn("Selected 1 tracks:", out)
+        self.assertIn("1. New Art - New Song", out)
+
     def test_rejects_spotify_mutating_or_import_flags(self):
         for flag, value in (
             ("--update", "Mix"),
