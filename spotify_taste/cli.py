@@ -798,6 +798,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             print("Error: could not find any matching new tracks on Spotify.", file=sys.stderr)
             return 1
 
+        shuffle_rng = random.Random(args.seed) if args.seed is not None else random.Random()
+        shuffle_rng.shuffle(tracks)
+
         def write_metadata(
             playlist=None,
             *,

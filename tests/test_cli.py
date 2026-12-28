@@ -1,5 +1,6 @@
 import io
 import json
+import random
 import sqlite3
 import tempfile
 import unittest
@@ -474,6 +475,59 @@ class CliTest(unittest.TestCase):
             code = cli.main(["--update", "Running Mix", "--name", "Other"])
         self.assertEqual(code, 1)
         self.assertIn("--update", stderr.getvalue())
+
+    def test_tracks_are_shuffled_before_playlist_creation(self):
+        fake_cfg = self._fake_config()
+        liked = [Track(id="l1", uri="spotify:track:l1", name="Liked", artists=("Art",))]
+        recs = [
+            Track(
+                id=f"r{i}",
+                uri=f"spotify:track:r{i}",
+                name=f"Song {i}",
+                artists=("New Art",),
+            )
+            for i in range(5)
+        ]
+        created = Playlist(
+            id="pl1",
+            name="Shuffled",
+            url="https://open.spotify.com/playlist/pl1",
+            tracks=tuple(recs),
+        )
+        expected = [track.id for track in recs]
+        random.Random(42).shuffle(expected)
+        self.assertNotEqual(expected, [track.id for track in recs])
+
+        with (
+            patch.object(cli.AppConfig, "from_env", return_value=fake_cfg),
+            patch.object(cli, "get_access_token", return_value="tok"),
+            patch.object(cli.SpotifyClient, "get_all_liked_tracks", return_value=liked),
+            patch.object(
+                cli, "generate_unique_tracks", return_value=(recs, {}, "Test", "Desc")
+            ),
+            patch.object(cli.SpotifyClient, "build_playlist", return_value=created) as mock_build,
+            patch("sys.stdout", new=io.StringIO()) as stdout,
+        ):
+            code = cli.main(
+                [
+                    "--count", "5", "--seed", "42", "--name", "Shuffled",
+                    "--artifacts-dir", str(self.artifacts_dir),
+                ]
+            )
+
+        self.assertEqual(code, 0)
+        played = mock_build.call_args.kwargs["tracks"]
+        self.assertEqual([track.id for track in played], expected)
+        out = stdout.getvalue()
+        selected_block = out.split("Selected 5 tracks:\n", 1)[1].split("\n\n", 1)[0]
+        printed_titles = [
+            line.split(". ", 1)[1].split("  (", 1)[0]
+            for line in selected_block.splitlines()
+        ]
+        self.assertEqual(
+            printed_titles,
+            [f"New Art - Song {track_id[1:]}" for track_id in expected],
+        )
 
     def test_update_existing_playlist_appends_tracks_and_excludes_old_ones(self):
         found = {
