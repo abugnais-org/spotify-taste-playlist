@@ -31,6 +31,14 @@ python3 -m spotify_taste.cli --vibe "running"   # steer picks toward a vibe/acti
 python3 -m spotify_taste.cli --update "Running Mix" --vibe running   # append to a rolling playlist
 ```
 
+Offline prompt/LLM testing (no Spotify API calls, uses cached Liked Songs; normal flags work except `--update`, `--import-playlist`, `--logout`):
+
+```bash
+python3 scripts/offline_dry_run.py --vibe "sunday afternoon" --prefer-genre soul --prefer-genre jazz
+```
+
+It still writes dry-run run history and artifacts; Spotify searches are replaced by synthetic tracks and are not saved to the search cache.
+
 Common flags:
 
 - `--vibe TEXT` — activity/mood/setting (e.g. running, chilling, gym workout, dinner, road trip); `--theme` is an alias
