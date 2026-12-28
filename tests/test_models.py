@@ -7,6 +7,9 @@ class ModelsTest(unittest.TestCase):
     def test_normalize_title_strips_edition_and_feat(self):
         self.assertEqual(normalize_title("Dreams (2004 Remaster)"), "dreams")
         self.assertEqual(normalize_title("Dreams - Remastered 2004"), "dreams")
+        self.assertEqual(normalize_title("Dreams - 2004 Remaster"), "dreams")
+        self.assertEqual(normalize_title("Iron Man - 2009 Remaster"), "iron man")
+        self.assertEqual(normalize_title("Song - 2011 Remastered Version"), "song")
         self.assertEqual(normalize_title("Midnight City (feat. Someone)"), "midnight city")
         self.assertEqual(normalize_title("Song Title ft. Guest"), "song title")
 
@@ -21,6 +24,21 @@ class ModelsTest(unittest.TestCase):
         suggestion = Suggestion(title="Dreams - Remastered", artist="Fleetwood Mac")
         self.assertEqual(original.dedup_key, remaster.dedup_key)
         self.assertEqual(original.dedup_key, suggestion.dedup_key)
+
+    def test_dedup_key_matches_year_first_remaster(self):
+        liked = Track(
+            id="1",
+            uri="spotify:track:1",
+            name="Iron Man - 2009 Remaster",
+            artists=("Black Sabbath",),
+        )
+        resolved = Track(
+            id="2",
+            uri="spotify:track:2",
+            name="Iron Man (2012 Remaster)",
+            artists=("Black Sabbath",),
+        )
+        self.assertEqual(liked.dedup_key, resolved.dedup_key)
 
     def test_display_formats_multiple_artists(self):
         track = Track(

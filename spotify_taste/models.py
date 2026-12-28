@@ -6,7 +6,7 @@ _PAREN_NOISE_RE = re.compile(
     re.IGNORECASE,
 )
 _DASH_NOISE_RE = re.compile(
-    r"\s*-\s*(?:remaster(?:ed)?(?:\s+\d{4})?|radio edit|single version|album version|mono|stereo|live).*$",
+    r"\s*-\s*(?:(?:\d{4}\s+)?remaster(?:ed)?(?:\s+\d{4})?|radio edit|single version|album version|mono|stereo|live).*$",
     re.IGNORECASE,
 )
 _FEAT_INLINE_RE = re.compile(r"\s+(?:feat\.?|ft\.?)\s+.*$", re.IGNORECASE)
