@@ -47,10 +47,12 @@ class RecommenderTest(unittest.TestCase):
         self.assertEqual(parsed[0].title, "Song A")
         self.assertEqual(parsed[1].title, "Song B")
 
-    def test_sample_tracks_spreads_across_library(self):
+    def test_sample_tracks_returns_random_fixed_size_sample(self):
         tracks = [Track(id=str(i), uri=f"u{i}", name=f"T{i}", artists=("A",)) for i in range(100)]
         sampled = sample_tracks(tracks, 5)
-        self.assertEqual([t.id for t in sampled], ["0", "25", "50", "74", "99"])
+        self.assertEqual(len(sampled), 5)
+        self.assertEqual(len({t.id for t in sampled}), 5)
+        self.assertTrue(all(t in tracks for t in sampled))
 
     def test_call_gemini_uses_header_key(self):
         captured: dict = {}

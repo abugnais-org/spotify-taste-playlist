@@ -1,5 +1,6 @@
 from collections import Counter
 import json
+import random
 import re
 from typing import Any, Callable, Protocol
 from urllib.error import HTTPError, URLError
@@ -20,11 +21,10 @@ class TrackSearcher(Protocol):
 
 
 def sample_tracks(tracks: list[Track], max_items: int) -> list[Track]:
-    """Return an evenly spaced sample across the library when it exceeds max_items."""
+    """Return a random fixed-size sample of the library when it exceeds max_items."""
     if max_items <= 0 or len(tracks) <= max_items:
         return list(tracks)
-    step = (len(tracks) - 1) / max(max_items - 1, 1)
-    return [tracks[round(i * step)] for i in range(max_items)]
+    return random.sample(list(tracks), max_items)
 
 
 def build_prompt(
