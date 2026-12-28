@@ -1,5 +1,8 @@
 import argparse
+import hashlib
+import json
 import os
+import random
 import re
 import sqlite3
 import sys
@@ -11,9 +14,112 @@ from .artifacts import RunRecorder, create_run_dir
 from .auth import clear_token, get_access_token
 from .config import AppConfig, load_dotenv, resolve_token_path
 from .models import Playlist, Track
-from .recommender import generate_unique_tracks
+from .recommender import generate_unique_tracks, sample_tracks, select_liked_tracks
 from .spotify import PlaylistAddError, SpotifyClient, extract_playlist_id
 from .store import TasteStore
+
+REFINE_CURATED_RATIO = 0.6
+
+
+def _refine_cache_key(
+    liked_tracks: list[Track],
+    *,
+    vibe: str | None,
+    prefer_genres: Sequence[str] | None,
+    exclude_genres: Sequence[str] | None,
+    limit: int,
+    provider: str,
+    model: str,
+    temperature: float,
+) -> str:
+    payload = {
+        "library": sorted(track.id for track in liked_tracks),
+        "vibe": vibe or "",
+        "prefer_genres": sorted(prefer_genres or []),
+        "exclude_genres": sorted(exclude_genres or []),
+        "limit": limit,
+        "provider": provider,
+        "model": model,
+        "temperature": temperature,
+    }
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True).encode("utf-8")
+    ).hexdigest()
+
+
+def _refined_prompt_sample(
+    liked_tracks: list[Track],
+    *,
+    store: TasteStore,
+    provider: str,
+    api_key: str,
+    model: str,
+    args,
+) -> list[Track] | None:
+    pool_limit = max(1, int(args.max_liked_in_prompt * REFINE_CURATED_RATIO))
+    cache_key = _refine_cache_key(
+        liked_tracks,
+        vibe=args.vibe,
+        prefer_genres=args.prefer_genre,
+        exclude_genres=args.exclude_genre,
+        limit=pool_limit,
+        provider=provider,
+        model=model,
+        temperature=args.temperature,
+    )
+    by_id = {track.id: track for track in liked_tracks}
+    cached_ids: list[str] | None = None
+    try:
+        cached_ids = store.get_sample_cache(cache_key)
+    except (OSError, sqlite3.Error):
+        cached_ids = None
+    curated: list[Track] = []
+    if cached_ids is not None:
+        curated = [by_id[track_id] for track_id in cached_ids if track_id in by_id][:pool_limit]
+    if not curated:
+        try:
+            curated = select_liked_tracks(
+                liked_tracks,
+                limit=pool_limit,
+                provider=provider,
+                api_key=api_key,
+                model=model,
+                vibe=args.vibe,
+                prefer_genres=args.prefer_genre,
+                exclude_genres=args.exclude_genre,
+                temperature=args.temperature,
+            )
+        except RuntimeError as exc:
+            print(
+                f"Warning: could not refine Liked Songs sample ({exc}); using standard sample.",
+                file=sys.stderr,
+            )
+            return None
+        curated = curated[:pool_limit]
+        if not curated:
+            print(
+                "Warning: vibe/genre refinement selected no Liked Songs; using standard sample.",
+                file=sys.stderr,
+            )
+            return None
+        try:
+            store.put_sample_cache(cache_key, [track.id for track in curated])
+        except (OSError, sqlite3.Error):
+            pass
+    curated_ids = {track.id for track in curated}
+    fill_count = args.max_liked_in_prompt - len(curated)
+    fill: list[Track] = []
+    if fill_count > 0:
+        remaining = [track for track in liked_tracks if track.id not in curated_ids]
+        rng = random.Random(args.seed) if args.seed is not None else None
+        fill = sample_tracks(
+            remaining,
+            fill_count,
+            rng=rng,
+            half_life_days=args.half_life_days,
+            max_per_artist=args.max_per_artist,
+        )
+    return curated + fill
 
 
 class _CachedSearcher:
@@ -205,6 +311,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="Prompt the model to favor songs at or below this BPM (estimated).",
     )
     parser.add_argument(
+        "--no-refine-sample",
+        action="store_true",
+        help=(
+            "Disable the LLM pre-filter that picks vibe/genre-relevant Liked Songs for "
+            "the prompt (automatic when --vibe or genre flags are set)."
+        ),
+    )
+    parser.add_argument(
         "--import-playlist",
         action="append",
         default=None,
@@ -317,6 +431,12 @@ def _run_metadata(
         "bpm_max": args.bpm_max,
         "imported_playlists": args.import_playlist,
         "update_playlist": args.update,
+        "refine_sample": (
+            not args.no_refine_sample
+            and args.max_liked_in_prompt > 0
+            and liked_count > args.max_liked_in_prompt
+            and bool(args.vibe or args.prefer_genre or args.exclude_genre)
+        ),
         "dry_run": args.dry_run,
         "allow_repeats": args.allow_repeats,
         "liked_count": liked_count,
@@ -504,6 +624,28 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 1
         print(f"Fetched {len(liked_tracks)} liked songs.")
 
+        sample_override: list[Track] | None = None
+        refine_enabled = (
+            not args.no_refine_sample
+            and args.max_liked_in_prompt > 0
+            and len(liked_tracks) > args.max_liked_in_prompt
+            and bool(args.vibe or args.prefer_genre or args.exclude_genre)
+        )
+        if refine_enabled:
+            sample_override = _refined_prompt_sample(
+                liked_tracks,
+                store=store,
+                provider=provider,
+                api_key=api_key,
+                model=model,
+                args=args,
+            )
+            if sample_override is not None:
+                print(
+                    f"Refined Liked Songs sample: {len(sample_override)} songs selected "
+                    "using vibe/genre pre-filter."
+                )
+
         def record_round(event: dict) -> None:
             nonlocal recorder
             if recorder is None:
@@ -548,6 +690,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             max_track_minutes=args.max_track_minutes,
             exclude_genres=args.exclude_genre,
             prefer_genres=args.prefer_genre,
+            sample_override=sample_override,
             bpm_min=args.bpm_min,
             bpm_max=args.bpm_max,
         )

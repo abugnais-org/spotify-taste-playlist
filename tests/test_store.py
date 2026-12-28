@@ -89,7 +89,12 @@ class TasteStoreTest(unittest.TestCase):
         version = conn.execute("PRAGMA user_version").fetchone()[0]
         conn.close()
         self.assertTrue({"explicit", "release_year", "duration_ms"} <= columns)
-        self.assertEqual(version, 3)
+        self.assertEqual(version, 4)
+
+    def test_sample_cache_round_trip_and_miss(self):
+        self.assertIsNone(self.store.get_sample_cache("missing"))
+        self.store.put_sample_cache("key1", ["t1", "t2"])
+        self.assertEqual(self.store.get_sample_cache("key1"), ["t1", "t2"])
 
     def test_store_files_and_parent_dir_are_private(self):
         path = Path(self._tmp.name) / "private" / "app.db"
@@ -131,7 +136,7 @@ class TasteStoreTest(unittest.TestCase):
         cache_count = conn.execute("SELECT COUNT(*) FROM search_cache").fetchone()[0]
         conn.close()
         self.assertEqual(row, (normalize_title("夜に駆ける"), normalize_text("YOASOBI")))
-        self.assertEqual(version, 3)
+        self.assertEqual(version, 4)
         self.assertEqual(cache_count, 0)
 
     def test_config_db_path_env_override_expands_user(self):

@@ -8,15 +8,18 @@ from spotify_taste.models import Suggestion, Track
 from spotify_taste.recommender import (
     _post_json,
     build_prompt,
+    build_refine_prompt,
     call_gemini,
     call_openai,
     call_opencode,
     generate_unique_tracks,
+    parse_keep_ids,
     parse_recommendations,
     parse_suggestions,
     request_suggestions,
     sample_artists,
     sample_tracks,
+    select_liked_tracks,
 )
 
 
@@ -391,6 +394,70 @@ class RecommenderTest(unittest.TestCase):
         self.assertIn(
             "LIKED SONGS SAMPLE (DO NOT RECOMMEND ANY LIKED SONG):", prompt
         )
+
+    def test_build_refine_prompt_lists_all_liked_songs(self):
+        liked = [
+            Track(id="1", uri="u1", name="First Song", artists=("Artist One",)),
+            Track(id="2", uri="u2", name="Second Song", artists=("Artist Two",)),
+        ]
+        prompt = build_refine_prompt(
+            liked,
+            limit=5,
+            vibe="running",
+            prefer_genres=["rock"],
+            exclude_genres=["rap"],
+        )
+        self.assertIn("VIBE: running", prompt)
+        self.assertIn("PRIORITIZE GENRES: rock", prompt)
+        self.assertIn("EXCLUDE GENRES: rap", prompt)
+        self.assertIn("up to 5 songs", prompt)
+        self.assertIn("1. Artist One - First Song", prompt)
+        self.assertIn("2. Artist Two - Second Song", prompt)
+
+    def test_parse_keep_ids_filters_invalid_and_dedups(self):
+        raw = '```json\n{"keep_ids": [2, "3", 2, 99, "x", -1]}\n```'
+        self.assertEqual(parse_keep_ids(raw, 3), [2, 3])
+        with self.assertRaises(RuntimeError):
+            parse_keep_ids("not json", 3)
+
+    def test_select_liked_tracks_uses_llm_ids_and_limit(self):
+        liked = [
+            Track(id="1", uri="u1", name="One", artists=("A1",)),
+            Track(id="2", uri="u2", name="Two", artists=("A2",)),
+            Track(id="3", uri="u3", name="Three", artists=("A3",)),
+        ]
+        captured = {}
+
+        def fake_open(req, timeout=90):
+            captured["payload"] = json.loads(req.data.decode("utf-8"))
+            return _FakeResponse(
+                {"choices": [{"message": {"content": '{"keep_ids": [3, 1, 2]}'}}]}
+            )
+
+        selected = select_liked_tracks(
+            liked,
+            limit=2,
+            provider="opencode",
+            api_key="k",
+            model="deepseek-v4.1-flash",
+            vibe="running",
+            opener=fake_open,
+        )
+        self.assertEqual([t.id for t in selected], ["3", "1"])
+        prompt = captured["payload"]["messages"][-1]["content"]
+        self.assertIn("VIBE: running", prompt)
+        self.assertIn("3. A3 - Three", prompt)
+
+    def test_build_prompt_uses_sampled_tracks_override(self):
+        liked = [
+            Track(id="1", uri="u1", name="Curated Song", artists=("Curated Artist",)),
+            Track(id="2", uri="u2", name="Other Song", artists=("Other Artist",)),
+        ]
+        prompt = build_prompt(
+            liked, 3, sampled_tracks=[liked[0]]
+        )
+        self.assertIn("- Curated Artist (1): Curated Song", prompt)
+        self.assertNotIn("Other Song", prompt)
 
     def test_build_prompt_includes_preferred_genres_rule(self):
         prompt = build_prompt(

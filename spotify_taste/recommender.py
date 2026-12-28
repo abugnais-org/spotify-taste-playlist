@@ -132,6 +132,7 @@ def build_prompt(
     bpm_max: int | None = None,
     exclude_genres: Sequence[str] | None = None,
     prefer_genres: Sequence[str] | None = None,
+    sampled_tracks: list[Track] | None = None,
 ) -> str:
     prompt_new_count = int(count * new_artist_ratio + 0.5)
     prompt_known_count = count - prompt_new_count
@@ -152,14 +153,19 @@ def build_prompt(
             "(use your best tempo estimate)."
         )
     artist_counts = Counter(t.primary_artist for t in liked_tracks if t.primary_artist)
-    sampled_artists = sample_artists(liked_tracks, 25, rng=rng)
-    sampled = sample_tracks(
-        liked_tracks,
-        max_liked_in_prompt,
-        rng=rng,
-        half_life_days=half_life_days,
-        max_per_artist=max_per_artist,
-    )
+    if sampled_tracks is not None:
+        sampled = list(sampled_tracks)
+        artist_source = sampled
+    else:
+        sampled = sample_tracks(
+            liked_tracks,
+            max_liked_in_prompt,
+            rng=rng,
+            half_life_days=half_life_days,
+            max_per_artist=max_per_artist,
+        )
+        artist_source = liked_tracks
+    sampled_artists = sample_artists(artist_source, 25, rng=rng)
     grouped: dict[str, list[str]] = {}
     for track in sampled:
         artist = track.primary_artist or "Unknown Artist"
@@ -499,6 +505,126 @@ def call_opencode(
     )
 
 
+def _call_llm_text(
+    prompt: str,
+    *,
+    provider: str,
+    api_key: str,
+    model: str,
+    opener: Callable[..., Any] = urlopen,
+    temperature: float = 0.9,
+) -> str:
+    if provider == "gemini":
+        return call_gemini(
+            prompt, api_key=api_key, model=model, opener=opener, temperature=temperature
+        )
+    if provider == "openai":
+        return call_openai(
+            prompt, api_key=api_key, model=model, opener=opener, temperature=temperature
+        )
+    if provider == "opencode":
+        return call_opencode(
+            prompt, api_key=api_key, model=model, opener=opener, temperature=temperature
+        )
+    raise RuntimeError(f"Unsupported LLM provider: {provider!r}")
+
+
+def build_refine_prompt(
+    liked_tracks: list[Track],
+    *,
+    limit: int,
+    vibe: str | None = None,
+    prefer_genres: Sequence[str] | None = None,
+    exclude_genres: Sequence[str] | None = None,
+) -> str:
+    sections = [
+        "You are an expert music curator. From the user's Liked Songs library below, "
+        f"select up to {limit} songs that best fit the requested vibe and genre preferences.",
+        "",
+    ]
+    if vibe:
+        sections += [f"VIBE: {vibe}", ""]
+    if prefer_genres:
+        sections += [f"PRIORITIZE GENRES: {', '.join(prefer_genres)}", ""]
+    if exclude_genres:
+        sections += [f"EXCLUDE GENRES: {', '.join(exclude_genres)}", ""]
+    sections += [
+        "Rules:",
+        "- Choose only from the numbered songs below and return their numbers in keep_ids.",
+        "- Favor songs that match the vibe and prioritized genres; skip excluded genres.",
+        "- Prefer a balanced selection across artists and eras.",
+        '- Return strict JSON only, e.g. {"keep_ids": [1, 12, 27]}.',
+        "",
+        "LIKED SONGS:",
+    ]
+    sections += [
+        f"{index}. {track.display()}" for index, track in enumerate(liked_tracks, start=1)
+    ]
+    return "\n".join(sections)
+
+
+def parse_keep_ids(raw_text: str, max_id: int) -> list[int]:
+    cleaned = raw_text.strip()
+    cleaned = _CODE_FENCE_RE.sub("", cleaned).strip()
+    try:
+        parsed = json.loads(cleaned)
+    except json.JSONDecodeError as exc:
+        match = re.search(r"\{.*\}", cleaned, re.DOTALL)
+        if not match:
+            raise RuntimeError(f"LLM returned invalid JSON: {exc}") from exc
+        try:
+            parsed = json.loads(match.group(0))
+        except json.JSONDecodeError as inner_exc:
+            raise RuntimeError(f"LLM returned invalid JSON: {inner_exc}") from inner_exc
+    if not isinstance(parsed, dict) or not isinstance(parsed.get("keep_ids"), list):
+        raise RuntimeError("LLM JSON response did not contain a 'keep_ids' list.")
+    ids: list[int] = []
+    seen: set[int] = set()
+    for item in parsed["keep_ids"]:
+        if isinstance(item, bool):
+            continue
+        try:
+            value = int(item)
+        except (TypeError, ValueError):
+            continue
+        if 1 <= value <= max_id and value not in seen:
+            seen.add(value)
+            ids.append(value)
+    return ids
+
+
+def select_liked_tracks(
+    liked_tracks: list[Track],
+    *,
+    limit: int,
+    provider: str,
+    api_key: str,
+    model: str,
+    vibe: str | None = None,
+    prefer_genres: Sequence[str] | None = None,
+    exclude_genres: Sequence[str] | None = None,
+    opener: Callable[..., Any] = urlopen,
+    temperature: float = 0.9,
+) -> list[Track]:
+    prompt = build_refine_prompt(
+        liked_tracks,
+        limit=limit,
+        vibe=vibe,
+        prefer_genres=prefer_genres,
+        exclude_genres=exclude_genres,
+    )
+    raw_text = _call_llm_text(
+        prompt,
+        provider=provider,
+        api_key=api_key,
+        model=model,
+        opener=opener,
+        temperature=temperature,
+    )
+    keep_ids = parse_keep_ids(raw_text, len(liked_tracks))
+    return [liked_tracks[index - 1] for index in keep_ids][:limit]
+
+
 def request_suggestions(
     prompt: str,
     *,
@@ -508,20 +634,14 @@ def request_suggestions(
     opener: Callable[..., Any] = urlopen,
     temperature: float = 0.9,
 ) -> tuple[list[Suggestion], str | None, str | None]:
-    if provider == "gemini":
-        raw_text = call_gemini(
-            prompt, api_key=api_key, model=model, opener=opener, temperature=temperature
-        )
-    elif provider == "openai":
-        raw_text = call_openai(
-            prompt, api_key=api_key, model=model, opener=opener, temperature=temperature
-        )
-    elif provider == "opencode":
-        raw_text = call_opencode(
-            prompt, api_key=api_key, model=model, opener=opener, temperature=temperature
-        )
-    else:
-        raise RuntimeError(f"Unsupported LLM provider: {provider!r}")
+    raw_text = _call_llm_text(
+        prompt,
+        provider=provider,
+        api_key=api_key,
+        model=model,
+        opener=opener,
+        temperature=temperature,
+    )
     return parse_recommendations(raw_text)
 
 
@@ -555,6 +675,7 @@ def generate_unique_tracks(
     bpm_max: int | None = None,
     exclude_genres: Sequence[str] | None = None,
     prefer_genres: Sequence[str] | None = None,
+    sample_override: list[Track] | None = None,
 ) -> tuple[list[Track], dict[str, str], str | None, str | None]:
     """Ask the LLM for recommendations and resolve target_count tracks not in liked_tracks.
 
@@ -606,6 +727,7 @@ def generate_unique_tracks(
             bpm_max=bpm_max,
             exclude_genres=exclude_genres,
             prefer_genres=prefer_genres,
+            sampled_tracks=sample_override,
         )
         response = suggest_fn(
             prompt, provider=provider, api_key=api_key, model=model, temperature=temperature

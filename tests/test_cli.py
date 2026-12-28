@@ -199,6 +199,133 @@ class CliTest(unittest.TestCase):
             mock_gen.call_args.kwargs["prefer_genres"], ["rock", "metal", "soul"]
         )
 
+    def test_vibe_sample_refinement_uses_cache_and_fills(self):
+        liked = [
+            Track(
+                id=f"l{i}",
+                uri=f"spotify:track:l{i}",
+                name=f"Liked {i}",
+                artists=(f"Artist {i}",),
+            )
+            for i in range(10)
+        ]
+        rec = Track(id="r1", uri="spotify:track:r1", name="New Song", artists=("New Art",))
+        args = [
+            "--count", "1", "--dry-run", "--vibe", "running",
+            "--max-liked-in-prompt", "5", "--seed", "42",
+            "--artifacts-dir", str(self.artifacts_dir),
+        ]
+        fake_cfg = self._fake_config()
+        with (
+            patch.object(cli.AppConfig, "from_env", return_value=fake_cfg),
+            patch.object(cli, "get_access_token", return_value="tok"),
+            patch.object(cli.SpotifyClient, "get_all_liked_tracks", return_value=liked),
+            patch.object(
+                cli, "generate_unique_tracks", return_value=([rec], {}, None, None)
+            ) as mock_gen,
+            patch.object(cli, "select_liked_tracks", return_value=[liked[7]]) as mock_select,
+            patch("sys.stdout", new=io.StringIO()),
+            patch("sys.stderr", new=io.StringIO()),
+        ):
+            code = cli.main(args)
+
+        self.assertEqual(code, 0)
+        mock_select.assert_called_once()
+        override = mock_gen.call_args.kwargs["sample_override"]
+        self.assertEqual(len(override), 5)
+        self.assertEqual(override[0].id, "l7")
+        self.assertEqual(len({t.id for t in override}), 5)
+
+        with (
+            patch.object(cli.AppConfig, "from_env", return_value=fake_cfg),
+            patch.object(cli, "get_access_token", return_value="tok"),
+            patch.object(cli.SpotifyClient, "get_all_liked_tracks", return_value=liked),
+            patch.object(
+                cli, "generate_unique_tracks", return_value=([rec], {}, None, None)
+            ) as mock_gen2,
+            patch.object(cli, "select_liked_tracks") as mock_select2,
+            patch("sys.stdout", new=io.StringIO()),
+            patch("sys.stderr", new=io.StringIO()),
+        ):
+            code2 = cli.main(args)
+
+        self.assertEqual(code2, 0)
+        mock_select2.assert_not_called()
+        override2 = mock_gen2.call_args.kwargs["sample_override"]
+        self.assertEqual([t.id for t in override2], [t.id for t in override])
+
+    def test_vibe_sample_refinement_falls_back_on_error(self):
+        liked = [
+            Track(
+                id=f"l{i}",
+                uri=f"spotify:track:l{i}",
+                name=f"Liked {i}",
+                artists=(f"Artist {i}",),
+            )
+            for i in range(10)
+        ]
+        rec = Track(id="r1", uri="spotify:track:r1", name="New Song", artists=("New Art",))
+        fake_cfg = self._fake_config()
+        with (
+            patch.object(cli.AppConfig, "from_env", return_value=fake_cfg),
+            patch.object(cli, "get_access_token", return_value="tok"),
+            patch.object(cli.SpotifyClient, "get_all_liked_tracks", return_value=liked),
+            patch.object(
+                cli, "generate_unique_tracks", return_value=([rec], {}, None, None)
+            ) as mock_gen,
+            patch.object(
+                cli, "select_liked_tracks", side_effect=RuntimeError("prefilter down")
+            ),
+            patch("sys.stdout", new=io.StringIO()),
+            patch("sys.stderr", new=io.StringIO()) as stderr,
+        ):
+            code = cli.main(
+                [
+                    "--count", "1", "--dry-run", "--vibe", "running",
+                    "--max-liked-in-prompt", "5",
+                    "--artifacts-dir", str(self.artifacts_dir),
+                ]
+            )
+
+        self.assertEqual(code, 0)
+        self.assertIsNone(mock_gen.call_args.kwargs["sample_override"])
+        self.assertIn("Warning: could not refine Liked Songs sample", stderr.getvalue())
+
+    def test_no_refine_sample_skips_prefilter(self):
+        liked = [
+            Track(
+                id=f"l{i}",
+                uri=f"spotify:track:l{i}",
+                name=f"Liked {i}",
+                artists=(f"Artist {i}",),
+            )
+            for i in range(10)
+        ]
+        rec = Track(id="r1", uri="spotify:track:r1", name="New Song", artists=("New Art",))
+        fake_cfg = self._fake_config()
+        with (
+            patch.object(cli.AppConfig, "from_env", return_value=fake_cfg),
+            patch.object(cli, "get_access_token", return_value="tok"),
+            patch.object(cli.SpotifyClient, "get_all_liked_tracks", return_value=liked),
+            patch.object(
+                cli, "generate_unique_tracks", return_value=([rec], {}, None, None)
+            ) as mock_gen,
+            patch.object(cli, "select_liked_tracks") as mock_select,
+            patch("sys.stdout", new=io.StringIO()),
+            patch("sys.stderr", new=io.StringIO()),
+        ):
+            code = cli.main(
+                [
+                    "--count", "1", "--dry-run", "--vibe", "running",
+                    "--max-liked-in-prompt", "5", "--no-refine-sample",
+                    "--artifacts-dir", str(self.artifacts_dir),
+                ]
+            )
+
+        self.assertEqual(code, 0)
+        mock_select.assert_not_called()
+        self.assertIsNone(mock_gen.call_args.kwargs["sample_override"])
+
     def test_ai_description_used_by_default(self):
         code, _, mock_build, _, _, _ = self._invoke_cli(
             ["--count", "1"], generated_description="Warm soul and sharp boom-bap."
