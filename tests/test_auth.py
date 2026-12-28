@@ -43,6 +43,32 @@ class ConfigAndAuthTest(unittest.TestCase):
                 self.assertEqual(cfg.resolve_provider("auto")[0], "openai")
                 self.assertRaises(RuntimeError, cfg.resolve_provider, "gemini")
 
+    def test_opencode_provider_resolution(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env_file = Path(tmp) / ".env"
+            env_file.write_text(
+                'SPOTIFY_CLIENT_ID="cid123"\nOPENCODE_API_KEY=oc_sk_test\n',
+                encoding="utf-8",
+            )
+            with patch.dict(os.environ, {}, clear=True):
+                cfg = AppConfig.from_env(env_path=env_file, token_path=Path(tmp) / "tok.json")
+                self.assertEqual(cfg.opencode_model, "deepseek-v4.1-flash")
+                self.assertEqual(
+                    cfg.resolve_provider("opencode"),
+                    ("opencode", "oc_sk_test", "deepseek-v4.1-flash"),
+                )
+                self.assertEqual(cfg.resolve_provider("auto")[0], "opencode")
+
+    def test_opencode_provider_requires_key(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env_file = Path(tmp) / ".env"
+            env_file.write_text('SPOTIFY_CLIENT_ID="cid123"\n', encoding="utf-8")
+            with patch.dict(os.environ, {}, clear=True):
+                cfg = AppConfig.from_env(env_path=env_file, token_path=Path(tmp) / "tok.json")
+                with self.assertRaises(RuntimeError) as ctx:
+                    cfg.resolve_provider("opencode")
+                self.assertIn("OPENCODE_API_KEY", str(ctx.exception))
+
     def test_generate_pkce_pair_matches_s256(self):
         verifier, challenge = generate_pkce_pair()
         expected = (

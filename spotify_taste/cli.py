@@ -54,14 +54,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--provider",
-        choices=("auto", "gemini", "openai"),
+        choices=("auto", "gemini", "openai", "opencode"),
         default="auto",
-        help="LLM provider to use (default: auto-detect from GEMINI_API_KEY / OPENAI_API_KEY).",
+        help=(
+            "LLM provider to use (default: auto-detect from GEMINI_API_KEY / "
+            "OPENAI_API_KEY / OPENCODE_API_KEY)."
+        ),
     )
     parser.add_argument(
         "--model",
         default=None,
-        help="Override the LLM model name (e.g. gemini-3.5-flash, gpt-6.2-sol).",
+        help="Override the LLM model name (e.g. gemini-3.5-flash, gpt-6.2-sol, deepseek-v4.1-flash).",
     )
     parser.add_argument(
         "--name",

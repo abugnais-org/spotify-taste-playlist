@@ -8,6 +8,7 @@ DEFAULT_TOKEN_PATH = Path.home() / ".config" / "spotify-taste-playlist" / "token
 DEFAULT_DB_PATH = Path.home() / ".config" / "spotify-taste-playlist" / "app.db"
 DEFAULT_GEMINI_MODEL = "gemini-3.5-flash"
 DEFAULT_OPENAI_MODEL = "gpt-6.2-sol"
+DEFAULT_OPENCODE_MODEL = "deepseek-v4.1-flash"
 
 
 def load_dotenv(path: Path | None = None) -> None:
@@ -53,6 +54,8 @@ class AppConfig:
     gemini_model: str
     openai_api_key: str | None
     openai_model: str
+    opencode_api_key: str | None = None
+    opencode_model: str = DEFAULT_OPENCODE_MODEL
     db_path: Path = DEFAULT_DB_PATH
 
     @classmethod
@@ -89,6 +92,9 @@ class AppConfig:
             openai_api_key=os.environ.get("OPENAI_API_KEY", "").strip() or None,
             openai_model=os.environ.get("OPENAI_MODEL", DEFAULT_OPENAI_MODEL).strip()
             or DEFAULT_OPENAI_MODEL,
+            opencode_api_key=os.environ.get("OPENCODE_API_KEY", "").strip() or None,
+            opencode_model=os.environ.get("OPENCODE_MODEL", DEFAULT_OPENCODE_MODEL).strip()
+            or DEFAULT_OPENCODE_MODEL,
             db_path=resolved_db_path,
         )
 
@@ -100,9 +106,11 @@ class AppConfig:
                 return ("gemini", self.gemini_api_key, self.gemini_model)
             if self.openai_api_key:
                 return ("openai", self.openai_api_key, self.openai_model)
+            if self.opencode_api_key:
+                return ("opencode", self.opencode_api_key, self.opencode_model)
             raise RuntimeError(
-                "No LLM API key configured. Set GEMINI_API_KEY or OPENAI_API_KEY "
-                "in your environment or .env file."
+                "No LLM API key configured. Set GEMINI_API_KEY, OPENAI_API_KEY, or "
+                "OPENCODE_API_KEY in your environment or .env file."
             )
         if choice == "gemini":
             if not self.gemini_api_key:
@@ -112,4 +120,10 @@ class AppConfig:
             if not self.openai_api_key:
                 raise RuntimeError("Missing OPENAI_API_KEY for provider 'openai'.")
             return ("openai", self.openai_api_key, self.openai_model)
-        raise RuntimeError(f"Unsupported provider: {requested!r}. Choose auto, gemini, or openai.")
+        if choice == "opencode":
+            if not self.opencode_api_key:
+                raise RuntimeError("Missing OPENCODE_API_KEY for provider 'opencode'.")
+            return ("opencode", self.opencode_api_key, self.opencode_model)
+        raise RuntimeError(
+            f"Unsupported provider: {requested!r}. Choose auto, gemini, openai, or opencode."
+        )

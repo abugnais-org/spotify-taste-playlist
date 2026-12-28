@@ -4,7 +4,7 @@ Zero-dependency Python CLI app that:
 
 1. Connects to your Spotify account using **OAuth 2.0 PKCE** (no client secret needed).
 2. Fetches **all** of your Liked Songs (`GET /v1/me/tracks`).
-3. Sends your top artists and a diverse sample of your Liked Songs to **Gemini** or **ChatGPT (OpenAI)** to recommend new tracks matching your taste (artists you already like are not excluded — only songs already in your Liked Songs are).
+3. Sends your top artists and a diverse sample of your Liked Songs to **Gemini**, **ChatGPT (OpenAI)**, or **OpenCode Models** to recommend new tracks matching your taste (artists you already like are not excluded — only songs already in your Liked Songs are).
 4. Resolves each suggestion on Spotify (`GET /v1/search`, respecting the Development Mode `limit <= 10` cap), preferring the album version when several editions match (live recordings rank below studio versions), deduplicates against **every** song in your Liked Songs and tracks from earlier generated playlists (by track ID and normalized title/artist, ignoring `(Remastered)`, `(feat. ...)`, etc.), and loops if needed to fill your target count.
 5. Creates a new playlist via `POST /v1/me/playlists` and adds the tracks via `POST /v1/playlists/{id}/items`.
 
@@ -14,7 +14,7 @@ Built for **Spotify's 2026 Web API rules** — does not use the deprecated `/rec
 
 - Python **3.10+** (no third-party packages required)
 - A **Spotify Premium** account (required by Spotify to own a Development Mode app)
-- A **Gemini API key** (`GEMINI_API_KEY`) or **OpenAI API key** (`OPENAI_API_KEY`)
+- A **Gemini API key** (`GEMINI_API_KEY`), **OpenAI API key** (`OPENAI_API_KEY`), or **OpenCode API key** (`OPENCODE_API_KEY`, with an OpenCode Go subscription for the default `deepseek-v4.1-flash`)
 
 ## Setup
 
@@ -31,13 +31,16 @@ Built for **Spotify's 2026 Web API rules** — does not use the deprecated `/rec
 ```bash
 cp .env.example .env
 ```
-Fill in `SPOTIFY_CLIENT_ID` and at least one of `GEMINI_API_KEY` or `OPENAI_API_KEY` in `.env`.
+Fill in `SPOTIFY_CLIENT_ID` and at least one of `GEMINI_API_KEY`, `OPENAI_API_KEY`, or `OPENCODE_API_KEY` in `.env`.
 
 Optional overrides:
 - `SPOTIFY_REDIRECT_URI` (default: `http://127.0.0.1:8888/callback`)
 - `SPOTIFY_DB_PATH` (default: `~/.config/spotify-taste-playlist/app.db`)
 - `GEMINI_MODEL` (default: `gemini-3.5-flash`)
 - `OPENAI_MODEL` (default: `gpt-6.2-sol`)
+- `OPENCODE_MODEL` (default: `deepseek-v4.1-flash`)
+
+The OpenCode provider calls OpenCode's Go inference endpoint (`https://opencode.ai/inference/go/openai/v1/chat/completions`) with an API key from [opencode.ai/console](https://opencode.ai/console). Use `--provider opencode` to select it (auto-detect prefers Gemini, then OpenAI, then OpenCode).
 
 ### 3. Install (optional)
 You can run directly as a module or install the `spotify-taste` command:
@@ -63,6 +66,7 @@ Common flags:
 ```bash
 spotify-taste --count 20 --provider gemini --name "Late Night Finds"
 spotify-taste --provider openai --model gpt-6.2-sol --public
+spotify-taste --provider opencode --model deepseek-v4.1-flash
 spotify-taste --max-liked-in-prompt 300
 spotify-taste --seed 42 --theme "rainy Sunday soul" --avoid "Bad Artist" --temperature 0.7
 spotify-taste --half-life-days 180 --max-per-artist 3   # stronger recency bias, tighter artist cap

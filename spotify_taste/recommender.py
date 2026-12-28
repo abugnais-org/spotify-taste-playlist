@@ -5,6 +5,7 @@ import math
 import random
 import re
 import time
+import uuid
 from typing import Any, Callable, Protocol, Sequence
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -13,6 +14,9 @@ from .models import Suggestion, Track, normalize_text
 
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 OPENAI_CHAT_URL = "https://api.openai.com/v1/chat/completions"
+OPENCODE_CHAT_URL = "https://opencode.ai/inference/go/openai/v1/chat/completions"
+OPENCODE_USER_AGENT = "spotify-taste-playlist/0.1.0"
+_OPENCODE_SESSION_ID = uuid.uuid4().hex
 MAX_ROUNDS = 3
 OVERFETCH_BUFFER = 15
 MAX_SUGGESTIONS_PER_ROUND = 50
@@ -267,13 +271,16 @@ def call_gemini(
     return text
 
 
-def call_openai(
+def _call_openai_compatible(
     prompt: str,
     *,
+    url: str,
     api_key: str,
     model: str,
-    opener: Callable[..., Any] = urlopen,
-    temperature: float = 0.9,
+    provider_label: str,
+    opener: Callable[..., Any],
+    temperature: float,
+    extra_headers: dict[str, str] | None = None,
 ) -> str:
     payload = {
         "model": model,
@@ -287,20 +294,63 @@ def call_openai(
             {"role": "user", "content": prompt},
         ],
     }
+    headers = {"Authorization": f"Bearer {api_key}", **(extra_headers or {})}
     response = _post_json(
-        OPENAI_CHAT_URL,
+        url,
         payload,
-        {"Authorization": f"Bearer {api_key}"},
-        provider_label="OpenAI",
+        headers,
+        provider_label=provider_label,
         opener=opener,
     )
     choices = response.get("choices") or []
     if not choices:
-        raise RuntimeError(f"OpenAI returned no choices: {response}")
+        raise RuntimeError(f"{provider_label} returned no choices: {response}")
     content = ((choices[0].get("message") or {}).get("content") or "").strip()
     if not content:
-        raise RuntimeError("OpenAI returned an empty response.")
+        raise RuntimeError(f"{provider_label} returned an empty response.")
     return content
+
+
+def call_openai(
+    prompt: str,
+    *,
+    api_key: str,
+    model: str,
+    opener: Callable[..., Any] = urlopen,
+    temperature: float = 0.9,
+) -> str:
+    return _call_openai_compatible(
+        prompt,
+        url=OPENAI_CHAT_URL,
+        api_key=api_key,
+        model=model,
+        provider_label="OpenAI",
+        opener=opener,
+        temperature=temperature,
+    )
+
+
+def call_opencode(
+    prompt: str,
+    *,
+    api_key: str,
+    model: str,
+    opener: Callable[..., Any] = urlopen,
+    temperature: float = 0.9,
+) -> str:
+    return _call_openai_compatible(
+        prompt,
+        url=OPENCODE_CHAT_URL,
+        api_key=api_key,
+        model=model,
+        provider_label="OpenCode",
+        opener=opener,
+        temperature=temperature,
+        extra_headers={
+            "User-Agent": OPENCODE_USER_AGENT,
+            "x-opencode-session": _OPENCODE_SESSION_ID,
+        },
+    )
 
 
 def request_suggestions(
@@ -318,6 +368,10 @@ def request_suggestions(
         )
     elif provider == "openai":
         raw_text = call_openai(
+            prompt, api_key=api_key, model=model, opener=opener, temperature=temperature
+        )
+    elif provider == "opencode":
+        raw_text = call_opencode(
             prompt, api_key=api_key, model=model, opener=opener, temperature=temperature
         )
     else:

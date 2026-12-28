@@ -10,8 +10,10 @@ from spotify_taste.recommender import (
     build_prompt,
     call_gemini,
     call_openai,
+    call_opencode,
     generate_unique_tracks,
     parse_suggestions,
+    request_suggestions,
     sample_tracks,
 )
 
@@ -279,6 +281,62 @@ class RecommenderTest(unittest.TestCase):
 
         call_gemini("hi", api_key="k", model="m", temperature=0.5, opener=fake_open)
         self.assertEqual(captured["payload"]["generationConfig"]["temperature"], 0.5)
+
+    def test_call_opencode_uses_go_endpoint_headers_and_model(self):
+        captured = {}
+
+        def fake_open(req, timeout=90):
+            captured["url"] = req.full_url
+            captured["headers"] = {k.lower(): v for k, v in req.header_items()}
+            captured["payload"] = json.loads(req.data.decode("utf-8"))
+            return _FakeResponse(
+                {"choices": [{"message": {"content": '{"recommendations": []}'}}]}
+            )
+
+        out = call_opencode(
+            "hi",
+            api_key="oc-test-key",
+            model="deepseek-v4.1-flash",
+            opener=fake_open,
+            temperature=0.5,
+        )
+
+        self.assertEqual(out, '{"recommendations": []}')
+        self.assertEqual(
+            captured["url"],
+            "https://opencode.ai/inference/go/openai/v1/chat/completions",
+        )
+        self.assertEqual(captured["headers"]["authorization"], "Bearer oc-test-key")
+        self.assertIn("spotify-taste-playlist", captured["headers"]["user-agent"])
+        self.assertTrue(captured["headers"]["x-opencode-session"])
+        self.assertEqual(captured["payload"]["model"], "deepseek-v4.1-flash")
+        self.assertEqual(captured["payload"]["temperature"], 0.5)
+        self.assertEqual(captured["payload"]["response_format"], {"type": "json_object"})
+        self.assertEqual(captured["payload"]["messages"][1]["content"], "hi")
+
+    def test_request_suggestions_routes_opencode(self):
+        def fake_open(req, timeout=90):
+            self.assertTrue(req.full_url.startswith("https://opencode.ai/inference/go/"))
+            return _FakeResponse(
+                {
+                    "choices": [
+                        {
+                            "message": {
+                                "content": '{"recommendations": [{"title": "T", "artist": "A", "reason": "r"}]}'
+                            }
+                        }
+                    ]
+                }
+            )
+
+        result = request_suggestions(
+            "hi",
+            provider="opencode",
+            api_key="oc-test-key",
+            model="deepseek-v4.1-flash",
+            opener=fake_open,
+        )
+        self.assertEqual([(s.title, s.artist) for s in result], [("T", "A")])
 
     def test_post_json_retries_503_then_succeeds(self):
         calls = []
