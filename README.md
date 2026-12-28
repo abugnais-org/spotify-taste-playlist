@@ -37,7 +37,7 @@ Offline prompt/LLM testing (no Spotify API calls, uses cached Liked Songs; norma
 python3 scripts/offline_dry_run.py --vibe "sunday afternoon" --prefer-genre soul --prefer-genre jazz
 ```
 
-It prints the refined Liked Songs list (when sample refinement runs) followed by the final selected tracks. It still writes dry-run run history and artifacts; Spotify searches are replaced by synthetic tracks and are not saved to the search cache.
+It prints the refined Liked Songs list (when sample refinement runs), a per-round table of every LLM suggestion with its outcome/detail/reason, and the final selected tracks. It still writes dry-run run history and artifacts; Spotify searches are replaced by synthetic tracks and are not saved to the search cache.
 
 Common flags:
 

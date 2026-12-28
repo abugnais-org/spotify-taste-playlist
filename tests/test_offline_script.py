@@ -128,6 +128,57 @@ class OfflineDryRunScriptTest(unittest.TestCase):
         self.assertIn("Selected 1 tracks:", out)
         self.assertIn("1. New Art - New Song", out)
 
+    def test_prints_round_suggestion_table_with_outcomes(self):
+        rec = Track(id="r1", uri="spotify:track:r1", name="New Song", artists=("New Art",))
+
+        def fake_generate(liked_tracks, searcher, **kwargs):
+            kwargs["on_round"](
+                {
+                    "round": 1,
+                    "prompt": "PROMPT",
+                    "suggestions": [
+                        {
+                            "title": "New Song",
+                            "artist": "New Art",
+                            "reason": "good pick",
+                            "outcome": "selected",
+                            "detail": "",
+                        },
+                        {
+                            "title": "Old Song",
+                            "artist": "Old Art",
+                            "reason": "already heard",
+                            "outcome": "history",
+                            "detail": "",
+                        },
+                    ],
+                }
+            )
+            return [rec], {rec.id: "good pick"}, "Offline Mix", "Offline description"
+
+        with (
+            patch.object(cli.AppConfig, "from_env", return_value=self._fake_config()),
+            patch.object(cli, "get_access_token", return_value="tok"),
+            patch.object(cli, "generate_unique_tracks", side_effect=fake_generate),
+            patch("sys.stdout", new=io.StringIO()) as stdout,
+            patch("sys.stderr", new=io.StringIO()),
+        ):
+            code = self.script.main(
+                ["--count", "1", "--artifacts-dir", str(self.artifacts_dir)]
+            )
+
+        self.assertEqual(code, 0)
+        out = stdout.getvalue()
+        self.assertIn("Round 1 suggestions (2):", out)
+        self.assertIn("#", out)
+        self.assertIn("outcome", out)
+        self.assertIn("selected", out)
+        self.assertIn("New Art - New Song", out)
+        self.assertIn("good pick", out)
+        self.assertIn("history", out)
+        self.assertIn("Old Art - Old Song", out)
+        self.assertIn("already heard", out)
+
     def test_rejects_spotify_mutating_or_import_flags(self):
         for flag, value in (
             ("--update", "Mix"),

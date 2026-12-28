@@ -61,6 +61,37 @@ class OfflineSpotifyClient:
         )
 
 
+def _print_round_suggestions(event: dict) -> None:
+    suggestions = event.get("suggestions") or []
+    rows = []
+    for idx, item in enumerate(suggestions, start=1):
+        outcome = str(item.get("outcome") or "")
+        detail = str(item.get("detail") or "")
+        outcome_text = f"{outcome} ({detail})" if detail else outcome
+        track = f"{item.get('artist', '')} - {item.get('title', '')}"
+        reason = str(item.get("reason") or "")
+        rows.append((str(idx), outcome_text, track, reason))
+    headers = ("#", "outcome", "track", "reason")
+    widths = [len(headers[col]) for col in range(4)]
+    for row in rows:
+        for col in range(4):
+            widths[col] = max(widths[col], len(row[col]))
+    print(f"\nRound {event.get('round', '?')} suggestions ({len(rows)}):")
+    print(
+        f"{headers[0]:>{widths[0]}}  {headers[1]:<{widths[1]}}  "
+        f"{headers[2]:<{widths[2]}}  {headers[3]}"
+    )
+    print(
+        f"{'-' * widths[0]}  {'-' * widths[1]}  "
+        f"{'-' * widths[2]}  {'-' * widths[3]}"
+    )
+    for row in rows:
+        print(
+            f"{row[0]:>{widths[0]}}  {row[1]:<{widths[1]}}  "
+            f"{row[2]:<{widths[2]}}  {row[3]}"
+        )
+
+
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if "-h" in args or "--help" in args:
@@ -96,6 +127,19 @@ def main(argv: list[str] | None = None) -> int:
 
     def make_offline_client(_access_token: str) -> OfflineSpotifyClient:
         return OfflineSpotifyClient(liked_tracks)
+
+    original_generate = cli.generate_unique_tracks
+
+    def generate_with_suggestion_table(*call_args, **call_kwargs):
+        user_on_round = call_kwargs.get("on_round")
+
+        def on_round(event: dict) -> None:
+            if user_on_round is not None:
+                user_on_round(event)
+            _print_round_suggestions(event)
+
+        call_kwargs["on_round"] = on_round
+        return original_generate(*call_args, **call_kwargs)
 
     original_refine = cli._refined_prompt_sample
 
@@ -140,6 +184,9 @@ def main(argv: list[str] | None = None) -> int:
     with (
         patch.object(cli, "get_access_token", return_value="offline-token"),
         patch.object(cli, "SpotifyClient", make_offline_client),
+        patch.object(
+            cli, "generate_unique_tracks", side_effect=generate_with_suggestion_table
+        ),
         patch.object(cli, "_refined_prompt_sample", side_effect=refine_with_preview),
         # Synthetic resolutions must never pollute the real search cache.
         patch.object(
