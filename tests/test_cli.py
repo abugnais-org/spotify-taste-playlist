@@ -1,13 +1,57 @@
 import io
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from spotify_taste import cli
 from spotify_taste.config import AppConfig
-from spotify_taste.models import Playlist, Track
+from spotify_taste.models import Playlist, Track, normalize_text, normalize_title
+from spotify_taste.store import TasteStore
 
 
 class CliTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.db_path = Path(self._tmp.name) / "app.db"
+
+    def _fake_config(self, db_path: Path | None = None) -> AppConfig:
+        return AppConfig(
+            spotify_client_id="cid",
+            spotify_redirect_uri="http://127.0.0.1:8888/callback",
+            token_path=cli.DEFAULT_TOKEN_PATH,
+            gemini_api_key="gem-key",
+            gemini_model="gemini-3.5-flash",
+            openai_api_key=None,
+            openai_model="gpt-6.2-sol",
+            db_path=db_path or self.db_path,
+        )
+
+    def _invoke_cli(self, argv, db_path: Path | None = None):
+        fake_cfg = self._fake_config(db_path)
+        liked = [Track(id="l1", uri="spotify:track:l1", name="Liked", artists=("Art",))]
+        rec = Track(id="r1", uri="spotify:track:r1", name="New Song", artists=("New Art",))
+        created = Playlist(
+            id="pl1",
+            name="My Finds",
+            url="https://open.spotify.com/playlist/pl1",
+            tracks=(rec,),
+        )
+        with (
+            patch.object(cli.AppConfig, "from_env", return_value=fake_cfg),
+            patch.object(cli, "get_access_token", return_value="tok"),
+            patch.object(cli.SpotifyClient, "get_all_liked_tracks", return_value=liked),
+            patch.object(cli, "generate_unique_tracks", return_value=([rec], {})) as mock_gen,
+            patch.object(
+                cli.SpotifyClient, "build_playlist", return_value=created
+            ) as mock_build,
+            patch("sys.stdout", new=io.StringIO()) as stdout,
+            patch("sys.stderr", new=io.StringIO()) as stderr,
+        ):
+            code = cli.main(argv)
+        return code, mock_gen, mock_build, stdout.getvalue(), stderr.getvalue()
+
     def test_invalid_count_returns_error(self):
         with patch("sys.stderr", new=io.StringIO()) as stderr:
             code = cli.main(["--count", "0"])
@@ -21,15 +65,7 @@ class CliTest(unittest.TestCase):
         self.assertIn("--temperature", stderr.getvalue())
 
     def test_dry_run_skips_playlist_creation(self):
-        fake_cfg = AppConfig(
-            spotify_client_id="cid",
-            spotify_redirect_uri="http://127.0.0.1:8888/callback",
-            token_path=cli.DEFAULT_TOKEN_PATH,
-            gemini_api_key="gem-key",
-            gemini_model="gemini-3.5-flash",
-            openai_api_key=None,
-            openai_model="gpt-6.2-sol",
-        )
+        fake_cfg = self._fake_config()
         liked = [Track(id="l1", uri="spotify:track:l1", name="Liked", artists=("Art",))]
         rec = Track(id="r1", uri="spotify:track:r1", name="New Song", artists=("New Art",))
 
@@ -49,15 +85,7 @@ class CliTest(unittest.TestCase):
         self.assertIn("Dry run enabled", stdout.getvalue())
 
     def test_creates_playlist_end_to_end(self):
-        fake_cfg = AppConfig(
-            spotify_client_id="cid",
-            spotify_redirect_uri="http://127.0.0.1:8888/callback",
-            token_path=cli.DEFAULT_TOKEN_PATH,
-            gemini_api_key="gem-key",
-            gemini_model="gemini-3.5-flash",
-            openai_api_key=None,
-            openai_model="gpt-6.2-sol",
-        )
+        fake_cfg = self._fake_config()
         liked = [Track(id="l1", uri="spotify:track:l1", name="Liked", artists=("Art",))]
         rec = Track(id="r1", uri="spotify:track:r1", name="New Song", artists=("New Art",))
         created = Playlist(
@@ -81,6 +109,104 @@ class CliTest(unittest.TestCase):
         mock_build.assert_called_once()
         self.assertIn("Created playlist: My Finds", stdout.getvalue())
         self.assertIn("https://open.spotify.com/playlist/pl1", stdout.getvalue())
+
+    def test_created_run_excludes_previously_generated_tracks(self):
+        rec = Track(id="r1", uri="spotify:track:r1", name="New Song", artists=("New Art",))
+        store = TasteStore(self.db_path)
+        run_id = store.record_run(
+            provider="gemini",
+            model="gemini-3.5-flash",
+            seed=None,
+            temperature=0.9,
+            theme=None,
+            dry_run=False,
+            playlist_id="pl0",
+            playlist_name="Earlier",
+            playlist_url="https://open.spotify.com/playlist/pl0",
+        )
+        store.record_generated_tracks(run_id, [rec])
+
+        code, mock_gen, _, _, _ = self._invoke_cli(
+            [
+                "--count", "1", "--name", "My Finds",
+                "--seed", "7", "--temperature", "0.5",
+                "--theme", "rainy Sunday", "--avoid", "Bad Artist",
+            ]
+        )
+
+        self.assertEqual(code, 0)
+        kwargs = mock_gen.call_args.kwargs
+        self.assertEqual(kwargs["excluded_track_ids"], {"r1"})
+        self.assertEqual(
+            kwargs["excluded_dedup_keys"],
+            {(normalize_title(rec.name), normalize_text(rec.primary_artist))},
+        )
+        self.assertEqual(kwargs["seed"], 7)
+        self.assertEqual(kwargs["temperature"], 0.5)
+        self.assertEqual(kwargs["theme"], "rainy Sunday")
+        self.assertEqual(kwargs["avoid_artists"], ["Bad Artist"])
+
+    def test_allow_repeats_skips_history_exclusions(self):
+        rec = Track(id="r1", uri="spotify:track:r1", name="New Song", artists=("New Art",))
+        store = TasteStore(self.db_path)
+        run_id = store.record_run(
+            provider="gemini",
+            model="gemini-3.5-flash",
+            seed=None,
+            temperature=0.9,
+            theme=None,
+            dry_run=False,
+            playlist_id="pl0",
+        )
+        store.record_generated_tracks(run_id, [rec])
+
+        code, mock_gen, _, _, _ = self._invoke_cli(
+            ["--count", "1", "--name", "My Finds", "--allow-repeats"]
+        )
+
+        self.assertEqual(code, 0)
+        kwargs = mock_gen.call_args.kwargs
+        self.assertEqual(kwargs["excluded_track_ids"], set())
+        self.assertEqual(kwargs["excluded_dedup_keys"], set())
+
+    def test_dry_run_does_not_poison_future_exclusions(self):
+        code, _, _, _, _ = self._invoke_cli(["--count", "1", "--dry-run"])
+        self.assertEqual(code, 0)
+
+        code, mock_gen, _, _, _ = self._invoke_cli(["--count", "1", "--name", "My Finds"])
+        self.assertEqual(code, 0)
+        kwargs = mock_gen.call_args.kwargs
+        self.assertEqual(kwargs["excluded_track_ids"], set())
+        self.assertEqual(kwargs["excluded_dedup_keys"], set())
+
+    def test_cached_searcher_delegates_once_then_uses_cache(self):
+        rec = Track(id="r1", uri="spotify:track:r1", name="New Song", artists=("New Art",))
+
+        class FakeSearcher:
+            def __init__(self):
+                self.calls = 0
+
+            def search_track(self, title, artist, limit=5):
+                self.calls += 1
+                return rec
+
+        fake = FakeSearcher()
+        store = TasteStore(self.db_path)
+        wrapper = cli._CachedSearcher(fake, store)
+
+        self.assertEqual(wrapper.search_track("New Song", "New Art"), rec)
+        self.assertEqual(wrapper.search_track("New Song", "New Art"), rec)
+        self.assertEqual(fake.calls, 1)
+
+    def test_unwritable_db_path_returns_error(self):
+        blocker = Path(self._tmp.name) / "blocker"
+        blocker.write_text("not a directory", encoding="utf-8")
+        bad_db_path = blocker / "app.db"
+
+        code, _, _, _, stderr = self._invoke_cli(["--count", "1"], db_path=bad_db_path)
+
+        self.assertEqual(code, 1)
+        self.assertIn("Error:", stderr)
 
 
 if __name__ == "__main__":

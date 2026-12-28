@@ -263,12 +263,16 @@ def generate_unique_tracks(
     temperature: float = 0.9,
     theme: str | None = None,
     avoid_artists: Sequence[str] | None = None,
+    excluded_track_ids: set[str] | None = None,
+    excluded_dedup_keys: set[tuple[str, str]] | None = None,
 ) -> tuple[list[Track], dict[str, str]]:
     """Ask the LLM for recommendations and resolve target_count tracks not in liked_tracks."""
     liked_ids = {t.id for t in liked_tracks}
     liked_keys = {t.dedup_key for t in liked_tracks}
     rng = random.Random(seed) if seed is not None else None
     avoid_norm = {normalize_text(a) for a in avoid_artists or ()}
+    excluded_ids = excluded_track_ids or set()
+    excluded_keys = excluded_dedup_keys or set()
 
     selected: list[Track] = []
     reasons: dict[str, str] = {}
@@ -304,7 +308,11 @@ def generate_unique_tracks(
                 break
             if normalize_text(suggestion.artist) in avoid_norm:
                 continue
-            if suggestion.dedup_key in liked_keys or suggestion.dedup_key in tried_keys:
+            if (
+                suggestion.dedup_key in liked_keys
+                or suggestion.dedup_key in tried_keys
+                or suggestion.dedup_key in excluded_keys
+            ):
                 continue
             tried_keys.add(suggestion.dedup_key)
             tried_suggestions.append(suggestion)
@@ -317,6 +325,8 @@ def generate_unique_tracks(
                 or track.dedup_key in liked_keys
                 or track.id in selected_ids
                 or track.dedup_key in selected_keys
+                or track.id in excluded_ids
+                or track.dedup_key in excluded_keys
             ):
                 continue
 

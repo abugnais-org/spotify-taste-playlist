@@ -3,12 +3,32 @@ from collections.abc import Sequence
 from datetime import date
 import os
 from pathlib import Path
+import sqlite3
 import sys
 
 from .auth import clear_token, get_access_token
 from .config import AppConfig, DEFAULT_TOKEN_PATH, load_dotenv
+from .models import Track
 from .recommender import generate_unique_tracks
 from .spotify import SpotifyClient
+from .store import TasteStore
+
+
+class _CachedSearcher:
+    """TrackSearcher wrapper that caches positive Spotify search results in SQLite."""
+
+    def __init__(self, searcher, store: TasteStore) -> None:
+        self._searcher = searcher
+        self._store = store
+
+    def search_track(self, title: str, artist: str, limit: int = 5) -> Track | None:
+        cached = self._store.get_search_cache(title, artist)
+        if cached is not None:
+            return cached
+        track = self._searcher.search_track(title, artist, limit=limit)
+        if track is not None:
+            self._store.put_search_cache(title, artist, track)
+        return track
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -86,6 +106,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Artist to avoid recommending (repeatable).",
     )
     parser.add_argument(
+        "--allow-repeats",
+        action="store_true",
+        help="Allow tracks from previously generated playlists to be recommended again.",
+    )
+    parser.add_argument(
         "--no-browser",
         action="store_true",
         help="Do not automatically open the browser during Spotify authorization.",
@@ -125,6 +150,22 @@ def main(argv: Sequence[str] | None = None) -> int:
         provider, api_key, default_model = config.resolve_provider(args.provider)
         model = args.model.strip() if args.model else default_model
 
+        try:
+            store = TasteStore(config.db_path)
+        except (OSError, sqlite3.Error) as exc:
+            print(
+                f"Error: could not open history database at {config.db_path}: {exc}",
+                file=sys.stderr,
+            )
+            return 1
+
+        if args.allow_repeats:
+            excluded_track_ids: set[str] = set()
+            excluded_dedup_keys: set[tuple[str, str]] = set()
+        else:
+            excluded_track_ids = store.excluded_track_ids()
+            excluded_dedup_keys = store.excluded_dedup_keys()
+
         access_token = get_access_token(
             client_id=config.spotify_client_id,
             redirect_uri=config.spotify_redirect_uri,
@@ -142,7 +183,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         tracks, reasons = generate_unique_tracks(
             liked_tracks,
-            spotify,
+            _CachedSearcher(spotify, store),
             provider=provider,
             api_key=api_key,
             model=model,
@@ -153,6 +194,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             temperature=args.temperature,
             theme=args.theme,
             avoid_artists=args.avoid,
+            excluded_track_ids=excluded_track_ids,
+            excluded_dedup_keys=excluded_dedup_keys,
         )
 
         if not tracks:
@@ -172,6 +215,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"{idx:2d}. {track.display()}{suffix}")
 
         if args.dry_run:
+            store.record_run(
+                provider=provider,
+                model=model,
+                seed=args.seed,
+                temperature=args.temperature,
+                theme=args.theme,
+                dry_run=True,
+            )
             print("\nDry run enabled — no playlist was created.")
             return 0
 
@@ -186,6 +237,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             description=playlist_desc,
             public=args.public,
         )
+        run_id = store.record_run(
+            provider=provider,
+            model=model,
+            seed=args.seed,
+            temperature=args.temperature,
+            theme=args.theme,
+            dry_run=False,
+            playlist_id=playlist.id,
+            playlist_name=playlist.name,
+            playlist_url=playlist.url,
+        )
+        store.record_generated_tracks(run_id, tracks)
         print(f"\nCreated playlist: {playlist.name}")
         print(f"URL: {playlist.url}")
         return 0
