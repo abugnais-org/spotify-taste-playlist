@@ -205,6 +205,101 @@ class CliTest(unittest.TestCase):
         metadata = json.loads((run_dir / "metadata.json").read_text())
         self.assertEqual(metadata["planned_playlist_description"], "Sunny afternoon soul.")
 
+    def test_update_and_name_conflict_returns_error(self):
+        with patch("sys.stderr", new=io.StringIO()) as stderr:
+            code = cli.main(["--update", "Running Mix", "--name", "Other"])
+        self.assertEqual(code, 1)
+        self.assertIn("--update", stderr.getvalue())
+
+    def test_update_existing_playlist_appends_tracks_and_excludes_old_ones(self):
+        found = {
+            "id": "plold",
+            "name": "Running Mix",
+            "external_urls": {"spotify": "https://open.spotify.com/playlist/plold"},
+        }
+        existing = Track(id="old1", uri="spotify:track:old1", name="Old Track", artists=("Old Art",))
+        with (
+            patch.object(cli.SpotifyClient, "find_playlist_by_name", return_value=found) as mock_find,
+            patch.object(
+                cli.SpotifyClient, "get_playlist_tracks", return_value=("Running Mix", [existing])
+            ) as mock_tracks,
+            patch.object(cli.SpotifyClient, "add_tracks_to_playlist") as mock_add,
+        ):
+            code, mock_gen, mock_build, stdout, _, _ = self._invoke_cli(
+                ["--count", "1", "--update", "Running Mix"]
+            )
+
+        self.assertEqual(code, 0)
+        mock_find.assert_called_once_with("Running Mix")
+        mock_tracks.assert_called_once_with("plold")
+        mock_add.assert_called_once_with("plold", ["spotify:track:r1"])
+        mock_build.assert_not_called()
+        kwargs = mock_gen.call_args.kwargs
+        self.assertIn("old1", kwargs["excluded_track_ids"])
+        self.assertIn(
+            (normalize_title(existing.name), normalize_text(existing.primary_artist)),
+            kwargs["excluded_dedup_keys"],
+        )
+        self.assertIn("Updated playlist: Running Mix", stdout)
+        store = TasteStore(self.db_path)
+        self.assertIn("r1", store.excluded_track_ids())
+
+    def test_update_missing_playlist_creates_with_exact_name(self):
+        with patch.object(cli.SpotifyClient, "find_playlist_by_name", return_value=None):
+            code, _, mock_build, _, _, _ = self._invoke_cli(
+                ["--count", "1", "--update", "Roadtrip"],
+                generated_name="Ignored AI Name",
+                generated_description="Open road sounds.",
+            )
+
+        self.assertEqual(code, 0)
+        mock_build.assert_called_once()
+        kwargs = mock_build.call_args.kwargs
+        self.assertEqual(kwargs["name"], "Roadtrip")
+        self.assertEqual(kwargs["description"], "Open road sounds.")
+
+    def test_update_dry_run_does_not_modify_playlist(self):
+        found = {
+            "id": "plold",
+            "name": "Running Mix",
+            "external_urls": {"spotify": "https://open.spotify.com/playlist/plold"},
+        }
+        existing = Track(id="old1", uri="spotify:track:old1", name="Old Track", artists=("Old Art",))
+        with (
+            patch.object(cli.SpotifyClient, "find_playlist_by_name", return_value=found),
+            patch.object(
+                cli.SpotifyClient, "get_playlist_tracks", return_value=("Running Mix", [existing])
+            ),
+            patch.object(cli.SpotifyClient, "add_tracks_to_playlist") as mock_add,
+        ):
+            code, mock_gen, mock_build, stdout, _, _ = self._invoke_cli(
+                ["--count", "1", "--dry-run", "--update", "Running Mix"]
+            )
+
+        self.assertEqual(code, 0)
+        mock_add.assert_not_called()
+        mock_build.assert_not_called()
+        self.assertIn("Rolling playlist: Running Mix (append to existing)", stdout)
+        self.assertIn("old1", mock_gen.call_args.kwargs["excluded_track_ids"])
+
+    def test_update_by_url_resolves_playlist_id(self):
+        playlist_id = "79mQvfeT0kAzzWCrcsMf93"
+        with (
+            patch.object(cli.SpotifyClient, "find_playlist_by_name") as mock_find,
+            patch.object(
+                cli.SpotifyClient, "get_playlist_tracks", return_value=("URL Mix", [])
+            ) as mock_tracks,
+            patch.object(cli.SpotifyClient, "add_tracks_to_playlist") as mock_add,
+        ):
+            code, _, _, _, _, _ = self._invoke_cli(
+                ["--count", "1", "--update", f"https://open.spotify.com/playlist/{playlist_id}"]
+            )
+
+        self.assertEqual(code, 0)
+        mock_find.assert_not_called()
+        mock_tracks.assert_called_once_with(playlist_id)
+        mock_add.assert_called_once_with(playlist_id, ["spotify:track:r1"])
+
     def test_import_playlist_records_history_and_excludes_tracks(self):
         old = Track(id="old1", uri="spotify:track:old1", name="Old Song", artists=("Old Artist",))
         with patch.object(

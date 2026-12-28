@@ -174,6 +174,24 @@ class SpotifyClient:
             next_url = page.get("next")
         return tracks
 
+    def get_user_playlists(self) -> list[dict[str, Any]]:
+        """Return every playlist in the current user's library."""
+        playlists: list[dict[str, Any]] = []
+        next_url: str | None = f"{API_BASE}/me/playlists?limit=50"
+        while next_url:
+            page = self._request("GET", next_url)
+            playlists.extend(p for p in page.get("items", []) if isinstance(p, dict))
+            next_url = page.get("next")
+        return playlists
+
+    def find_playlist_by_name(self, name: str) -> dict[str, Any] | None:
+        """Find one of the user's playlists by exact case-insensitive name."""
+        target = name.strip().casefold()
+        for playlist in self.get_user_playlists():
+            if str(playlist.get("name") or "").strip().casefold() == target:
+                return playlist
+        return None
+
     def get_playlist_tracks(self, playlist_id: str) -> tuple[str, list[Track]]:
         """Fetch a playlist's name and every track in it (for history import)."""
         meta = self._request("GET", f"/playlists/{playlist_id}")

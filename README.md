@@ -77,10 +77,21 @@ spotify-taste --new-artist-ratio 0.7   # more discovery: ~70% from artists not i
 spotify-taste --exclude-live --clean --min-year 1990 --max-year 2020 --max-track-minutes 6
 spotify-taste --bpm-min 90 --bpm-max 120   # prompt-guided tempo range (model-estimated)
 spotify-taste --import-playlist "https://open.spotify.com/playlist/<id>"   # skip its tracks in future runs
+spotify-taste --update "Running Mix" --vibe running   # rolling playlist: append new tracks to same playlist
 spotify-taste --allow-repeats   # include tracks from earlier generated playlists
 spotify-taste --no-browser   # print auth URL instead of opening browser
 spotify-taste --logout       # remove cached token (~/.config/spotify-taste-playlist/token.json)
 ```
+
+## Rolling playlists
+
+`--update "Running Mix"` reuses one playlist instead of making a dated one:
+
+- Looks up your playlist by exact name (case-insensitive) or accepts a playlist URL/ID.
+- Appends only the newly selected tracks and never removes old ones; tracks already in that playlist are excluded before generation.
+- If no playlist with that name exists, creates it with that exact name (no date appended).
+- Keeps the existing name and description when the playlist already exists; `--description` and `--public` only apply when creating it. Cannot be combined with `--name`.
+- Newly appended tracks are recorded in history like any other run. Reading your playlists needs the `playlist-read-private` scope, so run `--logout` once after upgrading so your token is re-issued with it.
 
 ## History, cache, and reproducibility
 

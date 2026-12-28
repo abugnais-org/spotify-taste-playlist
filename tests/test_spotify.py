@@ -164,6 +164,39 @@ class SpotifyClientTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             extract_playlist_id("not a playlist url!")
 
+    def test_find_playlist_by_name_is_case_insensitive_and_paginated(self):
+        calls = []
+
+        def fake_open(req, timeout=30):
+            calls.append(req.full_url)
+            if "offset=50" in req.full_url:
+                return _FakeResponse(
+                    {
+                        "items": [
+                            {
+                                "id": "plfound",
+                                "name": "Running Mix",
+                                "external_urls": {"spotify": "https://open.spotify.com/playlist/plfound"},
+                            }
+                        ],
+                        "next": None,
+                    }
+                )
+            return _FakeResponse(
+                {
+                    "items": [{"id": "plother", "name": "Chill"}],
+                    "next": "https://api.spotify.com/v1/me/playlists?limit=50&offset=50",
+                }
+            )
+
+        client = SpotifyClient("tok", opener=fake_open)
+        found = client.find_playlist_by_name("running mix")
+        self.assertIsNotNone(found)
+        assert found is not None
+        self.assertEqual(found["id"], "plfound")
+        self.assertEqual(len(calls), 2)
+        self.assertIsNone(client.find_playlist_by_name("missing mix"))
+
     def test_get_playlist_tracks_reads_name_and_paginates(self):
         def fake_open(req, timeout=30):
             if "/items" in req.full_url:

@@ -3,13 +3,14 @@ from collections.abc import Sequence
 from datetime import date
 import os
 from pathlib import Path
+import re
 import sqlite3
 import sys
 
 from .artifacts import RunRecorder, create_run_dir
 from .auth import clear_token, get_access_token
 from .config import AppConfig, DEFAULT_TOKEN_PATH, load_dotenv
-from .models import Track
+from .models import Playlist, Track
 from .recommender import generate_unique_tracks
 from .spotify import SpotifyClient, extract_playlist_id
 from .store import TasteStore
@@ -75,6 +76,15 @@ def build_parser() -> argparse.ArgumentParser:
         "--description",
         default=None,
         help="Optional playlist description.",
+    )
+    parser.add_argument(
+        "--update",
+        default=None,
+        metavar="NAME_OR_URL",
+        help=(
+            "Rolling playlist: append new tracks to the existing playlist with this "
+            "exact name or URL, or create it with this exact name if missing."
+        ),
     )
     parser.add_argument(
         "--public",
@@ -221,6 +231,45 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _is_playlist_reference(spec: str) -> bool:
+    text = spec.strip()
+    return (
+        "/playlist/" in text
+        or text.startswith("spotify:playlist:")
+        or bool(re.fullmatch(r"[A-Za-z0-9]{22}", text))
+    )
+
+
+def _resolve_rolling_playlist(spotify: SpotifyClient, spec: str) -> dict:
+    if _is_playlist_reference(spec):
+        playlist_id = extract_playlist_id(spec)
+        name, tracks = spotify.get_playlist_tracks(playlist_id)
+        return {
+            "id": playlist_id,
+            "name": name,
+            "url": f"https://open.spotify.com/playlist/{playlist_id}",
+            "tracks": tracks,
+            "exists": True,
+        }
+    found = spotify.find_playlist_by_name(spec)
+    if found is None:
+        return {"id": None, "name": spec, "url": None, "tracks": [], "exists": False}
+    playlist_id = str(found["id"])
+    name = str(found.get("name") or spec)
+    url = str(
+        (found.get("external_urls") or {}).get("spotify")
+        or f"https://open.spotify.com/playlist/{playlist_id}"
+    )
+    fetched_name, tracks = spotify.get_playlist_tracks(playlist_id)
+    return {
+        "id": playlist_id,
+        "name": fetched_name or name,
+        "url": url,
+        "tracks": tracks,
+        "exists": True,
+    }
+
+
 def _run_metadata(
     args,
     *,
@@ -251,6 +300,7 @@ def _run_metadata(
         "bpm_min": args.bpm_min,
         "bpm_max": args.bpm_max,
         "imported_playlists": args.import_playlist,
+        "update_playlist": args.update,
         "dry_run": args.dry_run,
         "allow_repeats": args.allow_repeats,
         "liked_count": liked_count,
@@ -278,6 +328,10 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.count < 1:
         print("Error: --count must be at least 1.", file=sys.stderr)
+        return 1
+
+    if args.update and args.name:
+        print("Error: use either --update or --name, not both.", file=sys.stderr)
         return 1
 
     if not 0 <= args.temperature <= 2:
@@ -391,6 +445,17 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return 1
             print(f"Imported {len(playlist_tracks)} tracks from playlist '{playlist_name}'.")
 
+        rolling: dict | None = None
+        if args.update:
+            rolling = _resolve_rolling_playlist(spotify, args.update)
+            if rolling["exists"]:
+                print(
+                    f"Found rolling playlist '{rolling['name']}' "
+                    f"({len(rolling['tracks'])} tracks)."
+                )
+            else:
+                print(f"No playlist named '{rolling['name']}' found; will create it.")
+
         try:
             if args.allow_repeats:
                 excluded_track_ids: set[str] = set()
@@ -404,6 +469,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 1
+
+        if rolling is not None and rolling["exists"]:
+            excluded_track_ids |= {track.id for track in rolling["tracks"]}
+            excluded_dedup_keys |= {track.dedup_key for track in rolling["tracks"]}
 
         print("Fetching your Spotify Liked Songs...")
         liked_tracks = spotify.get_all_liked_tracks()
@@ -502,7 +571,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             suffix = f"  ({reason})" if reason else ""
             print(f"{idx:2d}. {track.display()}{suffix}")
 
-        if args.name:
+        if rolling is not None:
+            playlist_name = rolling["name"]
+        elif args.name:
             playlist_name = args.name
         elif suggested_name:
             playlist_name = f"{suggested_name} ({date.today().isoformat()})"
@@ -531,8 +602,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                     file=sys.stderr,
                 )
                 return 1
-            print(f"\nPlaylist name: {playlist_name}")
-            print(f"Playlist description: {playlist_desc}")
+            if rolling is not None:
+                mode = "append to existing" if rolling["exists"] else "create new"
+                print(f"\nRolling playlist: {playlist_name} ({mode})")
+                if not rolling["exists"]:
+                    print(f"Playlist description: {playlist_desc}")
+            else:
+                print(f"\nPlaylist name: {playlist_name}")
+                print(f"Playlist description: {playlist_desc}")
             print("Dry run enabled — no playlist was created.")
             if not write_metadata(
                 planned_playlist_name=playlist_name,
@@ -543,12 +620,25 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(f"Artifacts: {recorder.run_dir}")
             return 0
 
-        playlist = spotify.build_playlist(
-            name=playlist_name,
-            tracks=tracks,
-            description=playlist_desc,
-            public=args.public,
-        )
+        if rolling is not None and rolling["exists"]:
+            spotify.add_tracks_to_playlist(rolling["id"], [track.uri for track in tracks])
+            playlist = Playlist(
+                id=rolling["id"],
+                name=rolling["name"],
+                url=rolling["url"],
+                tracks=tuple(tracks),
+            )
+            action_verb = "Updated"
+            action_past = "updated"
+        else:
+            playlist = spotify.build_playlist(
+                name=playlist_name,
+                tracks=tracks,
+                description=playlist_desc,
+                public=args.public,
+            )
+            action_verb = "Created"
+            action_past = "created"
         try:
             store.record_created_run(
                 provider=provider,
@@ -562,15 +652,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                 tracks=tracks,
             )
         except (OSError, sqlite3.Error) as exc:
-            print(f"\nCreated playlist: {playlist.name}")
+            print(f"\n{action_verb} playlist: {playlist.name}")
             print(f"URL: {playlist.url}")
             print(
-                f"Error: playlist was created but history was not recorded in "
+                f"Error: playlist was {action_past} but history was not recorded in "
                 f"{config.db_path}: {exc}",
                 file=sys.stderr,
             )
             return 1
-        print(f"\nCreated playlist: {playlist.name}")
+        print(f"\n{action_verb} playlist: {playlist.name}")
         print(f"URL: {playlist.url}")
         if not write_metadata(
             playlist,
