@@ -79,9 +79,54 @@ spotify-taste --logout       # remove cached token (~/.config/spotify-taste-play
 - `--seed` makes the liked-song sampling reproducible (the LLM's own output still varies), `--temperature` (0–2, default 0.9) controls randomness, `--theme` steers the prompt, and repeatable `--avoid ARTIST` both steers the prompt and hard-filters that artist.
 - The prompt sample is recency-weighted by when each song was liked (default 365-day half-life; `--half-life-days 0` disables recency weighting) and softly capped per primary artist (`--max-per-artist`, default `0` = auto: at least 3, otherwise 2% of the sample). A fill pass guarantees the sample still reaches `--max-liked-in-prompt`.
 
-Planned later phase (not yet implemented): per-run artifacts, CI, and scheduling notes (Phase 3). See `docs/superpowers/specs/2026-12-28-phased-core-history-design.md` and `docs/superpowers/specs/2026-12-28-phase2-smarter-sampling-design.md`.
+## Run artifacts
+
+Every run saves its exact inputs and outcomes under `~/.config/spotify-taste-playlist/runs/<timestamp>-<pid>/` (override with `--artifacts-dir PATH` or `SPOTIFY_ARTIFACTS_DIR`, disable with `--no-artifacts`):
+
+- `prompts/round-N.txt` — the exact prompt sent to the LLM for each round.
+- `suggestions.json` — every suggestion per round with its outcome (`selected`, `liked`, `history`, `already_tried`, `avoided`, `not_on_spotify`, `excluded_after_resolution`, `over_target`).
+- `metadata.json` — flags, provider/model, liked count, and created playlist id/name/url (or `dry_run`).
+
+Artifacts contain your Liked Songs titles/artists but never API keys or tokens.
 
 ## Run tests
 ```bash
 python3 -m unittest discover -s tests -v
 ```
+The same command runs on GitHub Actions (`.github/workflows/tests.yml`) for Python 3.10 and 3.13 on every push/PR to `main`.
+
+## Scheduling (macOS launchd)
+
+Run one successful manual run first (cached Spotify token + `.env` are required). Then create `~/Library/LaunchAgents/com.example.spotify-taste.plist`:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.example.spotify-taste</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/env</string>
+    <string>python3</string>
+    <string>-m</string>
+    <string>spotify_taste.cli</string>
+    <string>--count</string><string>20</string>
+  </array>
+  <key>WorkingDirectory</key><string>/path/to/spotify-taste-playlist</string>
+  <key>StartCalendarInterval</key>
+  <dict><key>Weekday</key><integer>1</integer><key>Hour</key><integer>9</integer><key>Minute</key><integer>0</integer></dict>
+  <key>StandardOutPath</key><string>/tmp/spotify-taste.out.log</string>
+  <key>StandardErrorPath</key><string>/tmp/spotify-taste.err.log</string>
+</dict>
+</plist>
+```
+
+This runs every Monday at 09:00 local time. Load and inspect it:
+
+```bash
+launchctl bootstrap gui/$UID ~/Library/LaunchAgents/com.example.spotify-taste.plist
+launchctl print gui/$UID/com.example.spotify-taste   # check last exit status/logs
+```
+
+Use your actual `python3` path (`which python3`) and repo path. Spotify's Development Mode API limits apply; check the err log if scheduled runs stop producing playlists.
