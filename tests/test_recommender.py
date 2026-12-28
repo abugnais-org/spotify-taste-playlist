@@ -65,6 +65,97 @@ class RecommenderTest(unittest.TestCase):
         second = sample_tracks(tracks, 5, rng=random.Random(42))
         self.assertEqual([t.id for t in first], [t.id for t in second])
 
+    def test_sample_tracks_recency_bias(self):
+        recent = [
+            Track(
+                id=f"r{i}",
+                uri=f"u:r{i}",
+                name=f"Recent {i}",
+                artists=(f"Recent Artist {i}",),
+                added_at="2026-12-01T00:00:00Z",
+            )
+            for i in range(10)
+        ]
+        old = [
+            Track(
+                id=f"o{i}",
+                uri=f"u:o{i}",
+                name=f"Old {i}",
+                artists=(f"Old Artist {i}",),
+                added_at="2016-01-01T00:00:00Z",
+            )
+            for i in range(90)
+        ]
+        sampled = sample_tracks(recent + old, 10, rng=random.Random(42))
+        self.assertEqual(len(sampled), 10)
+        self.assertGreaterEqual(sum(1 for t in sampled if t.id.startswith("r")), 9)
+
+    def test_sample_tracks_explicit_artist_cap(self):
+        band = [
+            Track(id=f"b{i}", uri=f"u:b{i}", name=f"Band Song {i}", artists=("Band",))
+            for i in range(50)
+        ]
+        others = [
+            Track(id=f"u{i}", uri=f"u:u{i}", name=f"Other {i}", artists=(f"Artist {i}",))
+            for i in range(50)
+        ]
+        sampled = sample_tracks(
+            band + others, 10, rng=random.Random(1), max_per_artist=2
+        )
+        self.assertEqual(len(sampled), 10)
+        self.assertLessEqual(sum(1 for t in sampled if t.primary_artist == "Band"), 2)
+
+    def test_sample_tracks_auto_cap_and_fill(self):
+        all_band = [
+            Track(id=f"b{i}", uri=f"u:b{i}", name=f"Band Song {i}", artists=("Band",))
+            for i in range(100)
+        ]
+        sampled = sample_tracks(all_band, 10, rng=random.Random(3))
+        self.assertEqual(len(sampled), 10)
+
+        others = [
+            Track(id=f"u{i}", uri=f"u:u{i}", name=f"Other {i}", artists=(f"Artist {i}",))
+            for i in range(50)
+        ]
+        sampled = sample_tracks(all_band[:50] + others, 10, rng=random.Random(3))
+        self.assertEqual(len(sampled), 10)
+        self.assertLessEqual(sum(1 for t in sampled if t.primary_artist == "Band"), 3)
+
+    def test_sample_tracks_bad_dates_neutral(self):
+        tracks = []
+        for i in range(20):
+            added_at = "" if i < 5 else "not-a-date" if i < 10 else "2024-06-01T00:00:00Z"
+            tracks.append(
+                Track(
+                    id=f"t{i}",
+                    uri=f"u:t{i}",
+                    name=f"Song {i}",
+                    artists=(f"Artist {i}",),
+                    added_at=added_at,
+                )
+            )
+        first = sample_tracks(tracks, 5, rng=random.Random(7))
+        second = sample_tracks(tracks, 5, rng=random.Random(7))
+        self.assertEqual([t.id for t in first], [t.id for t in second])
+        self.assertEqual(len(first), 5)
+        self.assertEqual(len({t.id for t in first}), 5)
+
+    def test_sample_tracks_half_life_zero_uniform(self):
+        tracks = [
+            Track(
+                id=str(i),
+                uri=f"u{i}",
+                name=f"T{i}",
+                artists=(f"Artist {i}",),
+                added_at="2020-01-01T00:00:00Z" if i % 2 else "2026-01-01T00:00:00Z",
+            )
+            for i in range(100)
+        ]
+        first = sample_tracks(tracks, 5, rng=random.Random(42), half_life_days=0)
+        second = sample_tracks(tracks, 5, rng=random.Random(42), half_life_days=0)
+        self.assertEqual([t.id for t in first], [t.id for t in second])
+        self.assertEqual(len(first), 5)
+
     def test_build_prompt_theme_and_avoid_sections(self):
         liked = [Track(id="1", uri="u1", name="Liked Song", artists=("Liked Artist",))]
         prompt = build_prompt(

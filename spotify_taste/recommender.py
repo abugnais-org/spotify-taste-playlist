@@ -1,5 +1,7 @@
 from collections import Counter
+from datetime import datetime, timezone
 import json
+import math
 import random
 import re
 import time
@@ -23,14 +25,79 @@ class TrackSearcher(Protocol):
     def search_track(self, title: str, artist: str, limit: int = 5) -> Track | None: ...
 
 
+def _parse_added_at(value: str) -> datetime | None:
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
+
+
 def sample_tracks(
-    tracks: list[Track], max_items: int, rng: random.Random | None = None
+    tracks: list[Track],
+    max_items: int,
+    rng: random.Random | None = None,
+    *,
+    half_life_days: float = 365.0,
+    max_per_artist: int = 0,
 ) -> list[Track]:
-    """Return a random fixed-size sample of the library when it exceeds max_items."""
+    """Return a recency-weighted random fixed-size sample, softly capped per artist.
+
+    Weights decay with a ``half_life_days`` half-life based on ``added_at``
+    (``<= 0`` disables recency). The per-artist cap (explicit, or auto
+    ``max(3, ceil(2% of max_items))`` when ``max_per_artist <= 0``) is soft:
+    a second pass ignoring the cap fills the sample to ``max_items``.
+    """
     if max_items <= 0 or len(tracks) <= max_items:
         return list(tracks)
+
     sampler = rng if rng is not None else random
-    return sampler.sample(list(tracks), max_items)
+    parsed_dates = [_parse_added_at(t.added_at) for t in tracks]
+    known_dates = [d for d in parsed_dates if d is not None]
+    reference = max(known_dates) if known_dates else None
+
+    scored: list[tuple[float, int, Track]] = []
+    for idx, (track, added_at) in enumerate(zip(tracks, parsed_dates, strict=True)):
+        if half_life_days <= 0 or reference is None:
+            weight = 1.0
+        else:
+            age_days = (
+                365.0
+                if added_at is None
+                else max(0.0, (reference - added_at).total_seconds() / 86400)
+            )
+            weight = 0.5 ** (age_days / half_life_days)
+        key = sampler.random() ** (1.0 / weight) if weight > 0 else 0.0
+        scored.append((key, idx, track))
+    scored.sort(key=lambda item: item[0], reverse=True)
+
+    cap = (
+        max_per_artist
+        if max_per_artist > 0
+        else max(3, math.ceil(0.02 * max_items))
+    )
+    selected: list[Track] = []
+    picked: set[int] = set()
+    per_artist: Counter[str] = Counter()
+    for _, idx, track in scored:
+        if len(selected) >= max_items:
+            break
+        artist_key = normalize_text(track.primary_artist)
+        if per_artist[artist_key] >= cap:
+            continue
+        per_artist[artist_key] += 1
+        picked.add(idx)
+        selected.append(track)
+    if len(selected) < max_items:
+        for _, idx, track in scored:
+            if len(selected) >= max_items:
+                break
+            if idx not in picked:
+                picked.add(idx)
+                selected.append(track)
+    return selected
 
 
 def build_prompt(
