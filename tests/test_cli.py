@@ -1,4 +1,5 @@
 import io
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -197,6 +198,62 @@ class CliTest(unittest.TestCase):
         self.assertEqual(wrapper.search_track("New Song", "New Art"), rec)
         self.assertEqual(wrapper.search_track("New Song", "New Art"), rec)
         self.assertEqual(fake.calls, 1)
+
+    def test_exclusion_load_failure_returns_error(self):
+        with patch.object(
+            TasteStore, "excluded_track_ids", side_effect=sqlite3.OperationalError("locked")
+        ):
+            code, _, _, _, stderr = self._invoke_cli(["--count", "1", "--name", "My Finds"])
+        self.assertEqual(code, 1)
+        self.assertIn("Error:", stderr)
+
+    def test_dry_run_recording_failure_returns_error(self):
+        with patch.object(
+            TasteStore, "record_run", side_effect=sqlite3.OperationalError("disk full")
+        ):
+            code, _, _, _, stderr = self._invoke_cli(["--count", "1", "--dry-run"])
+        self.assertEqual(code, 1)
+        self.assertIn("Error:", stderr)
+
+    def test_created_recording_failure_still_prints_playlist_url(self):
+        with patch.object(
+            TasteStore,
+            "record_created_run",
+            side_effect=sqlite3.OperationalError("disk full"),
+        ):
+            code, _, _, stdout, stderr = self._invoke_cli(
+                ["--count", "1", "--name", "My Finds"]
+            )
+        self.assertEqual(code, 1)
+        self.assertIn("Created playlist: My Finds", stdout)
+        self.assertIn("https://open.spotify.com/playlist/pl1", stdout)
+        self.assertIn("Error:", stderr)
+        self.assertIn("history", stderr)
+
+    def test_cached_searcher_swallows_store_failures(self):
+        rec = Track(id="r1", uri="spotify:track:r1", name="New Song", artists=("New Art",))
+
+        class FakeSearcher:
+            def __init__(self):
+                self.calls = 0
+
+            def search_track(self, title, artist, limit=5):
+                self.calls += 1
+                return rec
+
+        class ExplodingStore:
+            def get_search_cache(self, title, artist):
+                raise sqlite3.OperationalError("locked")
+
+            def put_search_cache(self, title, artist, track):
+                raise sqlite3.OperationalError("locked")
+
+        fake = FakeSearcher()
+        wrapper = cli._CachedSearcher(fake, ExplodingStore())
+
+        self.assertEqual(wrapper.search_track("New Song", "New Art"), rec)
+        self.assertEqual(wrapper.search_track("New Song", "New Art"), rec)
+        self.assertEqual(fake.calls, 2)
 
     def test_unwritable_db_path_returns_error(self):
         blocker = Path(self._tmp.name) / "blocker"

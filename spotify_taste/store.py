@@ -62,6 +62,69 @@ class TasteStore:
             with conn:
                 conn.executescript(_SCHEMA)
 
+    @staticmethod
+    def _insert_run(
+        conn: sqlite3.Connection,
+        *,
+        provider: str,
+        model: str,
+        seed: int | None,
+        temperature: float,
+        theme: str | None,
+        dry_run: bool,
+        playlist_id: str | None,
+        playlist_name: str | None,
+        playlist_url: str | None,
+    ) -> int:
+        cursor = conn.execute(
+            """
+            INSERT INTO runs (
+                created_at, provider, model, seed, temperature, theme,
+                dry_run, playlist_id, playlist_name, playlist_url
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                _utc_now_iso(),
+                provider,
+                model,
+                seed,
+                temperature,
+                theme,
+                int(dry_run),
+                playlist_id,
+                playlist_name,
+                playlist_url,
+            ),
+        )
+        return int(cursor.lastrowid)
+
+    @staticmethod
+    def _insert_generated_tracks(
+        conn: sqlite3.Connection, run_id: int, tracks: Sequence[Track]
+    ) -> None:
+        now = _utc_now_iso()
+        conn.executemany(
+            """
+            INSERT INTO generated_tracks (
+                run_id, track_id, uri, title, primary_artist,
+                norm_title, norm_artist, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                (
+                    run_id,
+                    track.id,
+                    track.uri,
+                    track.name,
+                    track.primary_artist,
+                    normalize_title(track.name),
+                    normalize_text(track.primary_artist),
+                    now,
+                )
+                for track in tracks
+            ],
+        )
+
     def record_run(
         self,
         *,
@@ -77,54 +140,54 @@ class TasteStore:
     ) -> int:
         with closing(sqlite3.connect(self.path)) as conn:
             with conn:
-                cursor = conn.execute(
-                    """
-                    INSERT INTO runs (
-                        created_at, provider, model, seed, temperature, theme,
-                        dry_run, playlist_id, playlist_name, playlist_url
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        _utc_now_iso(),
-                        provider,
-                        model,
-                        seed,
-                        temperature,
-                        theme,
-                        int(dry_run),
-                        playlist_id,
-                        playlist_name,
-                        playlist_url,
-                    ),
+                return self._insert_run(
+                    conn,
+                    provider=provider,
+                    model=model,
+                    seed=seed,
+                    temperature=temperature,
+                    theme=theme,
+                    dry_run=dry_run,
+                    playlist_id=playlist_id,
+                    playlist_name=playlist_name,
+                    playlist_url=playlist_url,
                 )
-            return int(cursor.lastrowid)
 
-    def record_generated_tracks(self, run_id: int, tracks: Sequence[Track]) -> None:
-        now = _utc_now_iso()
-        rows = [
-            (
-                run_id,
-                track.id,
-                track.uri,
-                track.name,
-                track.primary_artist,
-                normalize_title(track.name),
-                normalize_text(track.primary_artist),
-                now,
-            )
-            for track in tracks
-        ]
+    def record_created_run(
+        self,
+        *,
+        provider: str,
+        model: str,
+        seed: int | None,
+        temperature: float,
+        theme: str | None,
+        playlist_id: str | None,
+        playlist_name: str | None,
+        playlist_url: str | None,
+        tracks: Sequence[Track],
+    ) -> int:
+        """Record a playlist-creating run and its tracks in one transaction."""
         with closing(sqlite3.connect(self.path)) as conn:
             with conn:
-                conn.executemany(
-                    """
-                    INSERT INTO generated_tracks (
-                        run_id, track_id, uri, title, primary_artist,
-                        norm_title, norm_artist, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    rows,
+                run_id = self._insert_run(
+                    conn,
+                    provider=provider,
+                    model=model,
+                    seed=seed,
+                    temperature=temperature,
+                    theme=theme,
+                    dry_run=False,
+                    playlist_id=playlist_id,
+                    playlist_name=playlist_name,
+                    playlist_url=playlist_url,
                 )
+                self._insert_generated_tracks(conn, run_id, tracks)
+            return run_id
+
+    def record_generated_tracks(self, run_id: int, tracks: Sequence[Track]) -> None:
+        with closing(sqlite3.connect(self.path)) as conn:
+            with conn:
+                self._insert_generated_tracks(conn, run_id, tracks)
 
     def excluded_track_ids(self) -> set[str]:
         with closing(sqlite3.connect(self.path)) as conn:

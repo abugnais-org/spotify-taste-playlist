@@ -22,12 +22,18 @@ class _CachedSearcher:
         self._store = store
 
     def search_track(self, title: str, artist: str, limit: int = 5) -> Track | None:
-        cached = self._store.get_search_cache(title, artist)
+        try:
+            cached = self._store.get_search_cache(title, artist)
+        except (OSError, sqlite3.Error):
+            cached = None
         if cached is not None:
             return cached
         track = self._searcher.search_track(title, artist, limit=limit)
         if track is not None:
-            self._store.put_search_cache(title, artist, track)
+            try:
+                self._store.put_search_cache(title, artist, track)
+            except (OSError, sqlite3.Error):
+                pass
         return track
 
 
@@ -159,12 +165,19 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             return 1
 
-        if args.allow_repeats:
-            excluded_track_ids: set[str] = set()
-            excluded_dedup_keys: set[tuple[str, str]] = set()
-        else:
-            excluded_track_ids = store.excluded_track_ids()
-            excluded_dedup_keys = store.excluded_dedup_keys()
+        try:
+            if args.allow_repeats:
+                excluded_track_ids: set[str] = set()
+                excluded_dedup_keys: set[tuple[str, str]] = set()
+            else:
+                excluded_track_ids = store.excluded_track_ids()
+                excluded_dedup_keys = store.excluded_dedup_keys()
+        except (OSError, sqlite3.Error) as exc:
+            print(
+                f"Error: could not read history database at {config.db_path}: {exc}",
+                file=sys.stderr,
+            )
+            return 1
 
         access_token = get_access_token(
             client_id=config.spotify_client_id,
@@ -215,14 +228,22 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"{idx:2d}. {track.display()}{suffix}")
 
         if args.dry_run:
-            store.record_run(
-                provider=provider,
-                model=model,
-                seed=args.seed,
-                temperature=args.temperature,
-                theme=args.theme,
-                dry_run=True,
-            )
+            try:
+                store.record_run(
+                    provider=provider,
+                    model=model,
+                    seed=args.seed,
+                    temperature=args.temperature,
+                    theme=args.theme,
+                    dry_run=True,
+                )
+            except (OSError, sqlite3.Error) as exc:
+                print(
+                    f"Error: could not record dry run in history database at "
+                    f"{config.db_path}: {exc}",
+                    file=sys.stderr,
+                )
+                return 1
             print("\nDry run enabled — no playlist was created.")
             return 0
 
@@ -237,18 +258,27 @@ def main(argv: Sequence[str] | None = None) -> int:
             description=playlist_desc,
             public=args.public,
         )
-        run_id = store.record_run(
-            provider=provider,
-            model=model,
-            seed=args.seed,
-            temperature=args.temperature,
-            theme=args.theme,
-            dry_run=False,
-            playlist_id=playlist.id,
-            playlist_name=playlist.name,
-            playlist_url=playlist.url,
-        )
-        store.record_generated_tracks(run_id, tracks)
+        try:
+            store.record_created_run(
+                provider=provider,
+                model=model,
+                seed=args.seed,
+                temperature=args.temperature,
+                theme=args.theme,
+                playlist_id=playlist.id,
+                playlist_name=playlist.name,
+                playlist_url=playlist.url,
+                tracks=tracks,
+            )
+        except (OSError, sqlite3.Error) as exc:
+            print(f"\nCreated playlist: {playlist.name}")
+            print(f"URL: {playlist.url}")
+            print(
+                f"Error: playlist was created but history was not recorded in "
+                f"{config.db_path}: {exc}",
+                file=sys.stderr,
+            )
+            return 1
         print(f"\nCreated playlist: {playlist.name}")
         print(f"URL: {playlist.url}")
         return 0

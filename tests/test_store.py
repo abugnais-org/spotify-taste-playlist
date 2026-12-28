@@ -60,8 +60,12 @@ class TasteStoreTest(unittest.TestCase):
         self.assertEqual(cached, self.track)
 
     def test_config_db_path_env_override_expands_user(self):
-        with patch.dict(os.environ, {"SPOTIFY_DB_PATH": "~/tmp-x/app.db"}):
-            config = AppConfig.from_env()
+        with patch.dict(
+            os.environ,
+            {"SPOTIFY_CLIENT_ID": "cid", "SPOTIFY_DB_PATH": "~/tmp-x/app.db"},
+            clear=True,
+        ):
+            config = AppConfig.from_env(env_path=Path(self._tmp.name) / "missing.env")
         self.assertEqual(config.db_path, Path.home() / "tmp-x" / "app.db")
 
 

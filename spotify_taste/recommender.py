@@ -327,6 +327,7 @@ def generate_unique_tracks(
                 or track.dedup_key in selected_keys
                 or track.id in excluded_ids
                 or track.dedup_key in excluded_keys
+                or any(normalize_text(a) in avoid_norm for a in track.artists)
             ):
                 continue
 
