@@ -109,10 +109,18 @@ def build_prompt(
     rng: random.Random | None = None,
     theme: str | None = None,
     avoid_artists: Sequence[str] | None = None,
+    half_life_days: float = 365.0,
+    max_per_artist: int = 0,
 ) -> str:
     artist_counts = Counter(t.primary_artist for t in liked_tracks if t.primary_artist)
     top_artists = ", ".join(f"{name} ({n})" for name, n in artist_counts.most_common(25))
-    sampled = sample_tracks(liked_tracks, max_liked_in_prompt, rng=rng)
+    sampled = sample_tracks(
+        liked_tracks,
+        max_liked_in_prompt,
+        rng=rng,
+        half_life_days=half_life_days,
+        max_per_artist=max_per_artist,
+    )
     liked_lines = "\n".join(f"- {t.display()}" for t in sampled)
 
     theme_section = (
@@ -334,6 +342,8 @@ def generate_unique_tracks(
     avoid_artists: Sequence[str] | None = None,
     excluded_track_ids: set[str] | None = None,
     excluded_dedup_keys: set[tuple[str, str]] | None = None,
+    half_life_days: float = 365.0,
+    max_per_artist: int = 0,
 ) -> tuple[list[Track], dict[str, str]]:
     """Ask the LLM for recommendations and resolve target_count tracks not in liked_tracks."""
     liked_ids = {t.id for t in liked_tracks}
@@ -367,6 +377,8 @@ def generate_unique_tracks(
             rng=rng,
             theme=theme,
             avoid_artists=avoid_artists,
+            half_life_days=half_life_days,
+            max_per_artist=max_per_artist,
         )
         suggestions = suggest_fn(
             prompt, provider=provider, api_key=api_key, model=model, temperature=temperature

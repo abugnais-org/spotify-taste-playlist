@@ -89,6 +89,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="Max liked songs included in the LLM prompt sample (default: 250; dedup always checks all).",
     )
     parser.add_argument(
+        "--half-life-days",
+        type=float,
+        default=365.0,
+        help="Recency half-life in days for sampling liked songs (default: 365; 0 = uniform).",
+    )
+    parser.add_argument(
+        "--max-per-artist",
+        type=int,
+        default=0,
+        help="Max songs per primary artist in the prompt sample (default: 0 = auto).",
+    )
+    parser.add_argument(
         "--seed",
         type=int,
         default=None,
@@ -151,6 +163,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("Error: --temperature must be between 0 and 2.", file=sys.stderr)
         return 1
 
+    if args.half_life_days < 0:
+        print(
+            "Error: --half-life-days must be at least 0 (0 disables recency weighting).",
+            file=sys.stderr,
+        )
+        return 1
+
+    if args.max_per_artist < 0:
+        print(
+            "Error: --max-per-artist must be at least 0 (0 means auto).",
+            file=sys.stderr,
+        )
+        return 1
+
     try:
         config = AppConfig.from_env()
         provider, api_key, default_model = config.resolve_provider(args.provider)
@@ -209,6 +235,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             avoid_artists=args.avoid,
             excluded_track_ids=excluded_track_ids,
             excluded_dedup_keys=excluded_dedup_keys,
+            half_life_days=args.half_life_days,
+            max_per_artist=args.max_per_artist,
         )
 
         if not tracks:

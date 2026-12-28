@@ -65,6 +65,30 @@ class CliTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("--temperature", stderr.getvalue())
 
+    def test_sampling_flags_reach_generation(self):
+        code, mock_gen, _, _, _ = self._invoke_cli(
+            [
+                "--count", "1", "--name", "My Finds",
+                "--half-life-days", "30", "--max-per-artist", "2",
+            ]
+        )
+        self.assertEqual(code, 0)
+        kwargs = mock_gen.call_args.kwargs
+        self.assertEqual(kwargs["half_life_days"], 30.0)
+        self.assertEqual(kwargs["max_per_artist"], 2)
+
+    def test_negative_half_life_returns_error(self):
+        with patch("sys.stderr", new=io.StringIO()) as stderr:
+            code = cli.main(["--half-life-days", "-1"])
+        self.assertEqual(code, 1)
+        self.assertIn("--half-life-days", stderr.getvalue())
+
+    def test_negative_max_per_artist_returns_error(self):
+        with patch("sys.stderr", new=io.StringIO()) as stderr:
+            code = cli.main(["--max-per-artist", "-1"])
+        self.assertEqual(code, 1)
+        self.assertIn("--max-per-artist", stderr.getvalue())
+
     def test_dry_run_skips_playlist_creation(self):
         fake_cfg = self._fake_config()
         liked = [Track(id="l1", uri="spotify:track:l1", name="Liked", artists=("Art",))]
