@@ -148,8 +148,8 @@ def build_prompt(
         f"Return EXACTLY {count} songs in strict JSON matching this schema:\n"
         '{"recommendations": [{"title": "Song Title", "artist": "Primary Artist", "reason": "short 5-12 word reason"}]}\n\n'
         "Rules:\n"
-        "- Do NOT recommend any song already listed in Liked Songs (even alternate editions or remasters).\n"
-        "- Favor discovering fresh songs and related artists over just repeating the same top hits.\n"
+        "- Recommend new songs: do not recommend any song already in Liked Songs (including alternate editions or remasters).\n"
+        "- Do not exclude artists because they appear in Liked Songs — only the individual songs are off-limits.\n"
         "- Use exact official song titles and primary artist names so Spotify search finds them.\n"
         "- Return JSON only, with no markdown fences or extra prose.\n\n"
         f"{theme_section}{avoid_section}"

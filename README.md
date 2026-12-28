@@ -4,7 +4,7 @@ Zero-dependency Python CLI app that:
 
 1. Connects to your Spotify account using **OAuth 2.0 PKCE** (no client secret needed).
 2. Fetches **all** of your Liked Songs (`GET /v1/me/tracks`).
-3. Sends your top artists and a diverse sample of your Liked Songs to **Gemini** or **ChatGPT (OpenAI)** to recommend tracks matching your taste.
+3. Sends your top artists and a diverse sample of your Liked Songs to **Gemini** or **ChatGPT (OpenAI)** to recommend new tracks matching your taste (artists you already like are not excluded — only songs already in your Liked Songs are).
 4. Resolves each suggestion on Spotify (`GET /v1/search`, respecting the Development Mode `limit <= 10` cap), deduplicates against **every** song in your Liked Songs and tracks from earlier generated playlists (by track ID and normalized title/artist, ignoring `(Remastered)`, `(feat. ...)`, etc.), and loops if needed to fill your target count.
 5. Creates a new playlist via `POST /v1/me/playlists` and adds the tracks via `POST /v1/playlists/{id}/items`.
 

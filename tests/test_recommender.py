@@ -202,6 +202,43 @@ class RecommenderTest(unittest.TestCase):
         self.assertNotIn("Theme for this run:", prompt)
         self.assertNotIn("Avoid these artists", prompt)
 
+    def test_build_prompt_new_songs_without_excluding_liked_artists(self):
+        liked = [Track(id="1", uri="u1", name="Liked Song", artists=("Queen",))]
+        prompt = build_prompt(liked, 3)
+        self.assertIn("Do not exclude artists because they appear in Liked Songs", prompt)
+        # Neutral: no push toward same-artist songs, and no push away from them.
+        self.assertNotIn("encouraged", prompt)
+        self.assertNotIn(
+            "Favor discovering fresh songs and related artists over just repeating the same top hits.",
+            prompt,
+        )
+
+    def test_generate_unique_tracks_allows_other_song_by_liked_artist(self):
+        liked = [Track(id="liked1", uri="u:liked1", name="Bohemian Rhapsody", artists=("Queen",))]
+        search_map = {
+            ("Don't Stop Me Now", "Queen"): Track(
+                id="q2", uri="u:q2", name="Don't Stop Me Now", artists=("Queen",)
+            ),
+        }
+
+        def fake_suggest(prompt, **kwargs):
+            return [
+                Suggestion("Bohemian Rhapsody", "Queen", "already liked"),
+                Suggestion("Don't Stop Me Now", "Queen", "another song by a liked artist"),
+            ]
+
+        selected, reasons = generate_unique_tracks(
+            liked,
+            _FakeSearcher(search_map),
+            provider="gemini",
+            api_key="k",
+            model="m",
+            target_count=1,
+            suggest_fn=fake_suggest,
+        )
+        self.assertEqual([t.id for t in selected], ["q2"])
+        self.assertEqual(reasons["q2"], "another song by a liked artist")
+
     def test_generate_unique_tracks_skips_avoided_artist(self):
         liked = [Track(id="liked1", uri="u:liked1", name="Already Liked", artists=("Artist X",))]
         search_map = {
