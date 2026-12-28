@@ -133,43 +133,26 @@ def build_prompt(
     exclude_genres: Sequence[str] | None = None,
     prefer_genres: Sequence[str] | None = None,
 ) -> str:
-    known_pct = round((1.0 - new_artist_ratio) * 100)
-    new_pct = round(new_artist_ratio * 100)
-    genre_rule = ""
-    if exclude_genres:
-        genre_rule = (
-            "- Do NOT recommend songs from these genres or related subgenres: "
-            f"{', '.join(exclude_genres)}. Treat spelling, spacing, and hyphen variants "
-            "(e.g. hip-hop = hip hop = hiphop) as the same genre.\n"
-        )
-    if prefer_genres:
-        genre_rule += (
-            "- Favor songs from these genres or related subgenres: "
-            f"{', '.join(prefer_genres)}. Treat spelling, spacing, and hyphen variants "
-            "as the same genre.\n"
-        )
-    bpm_rule = ""
+    prompt_new_count = int(count * new_artist_ratio + 0.5)
+    prompt_known_count = count - prompt_new_count
+    tempo_line = ""
     if bpm_min is not None and bpm_max is not None:
-        bpm_rule = (
-            f"- Tempo: aim for songs around {bpm_min}-{bpm_max} BPM "
-            "(use your best tempo estimate).\n"
+        tempo_line = (
+            f"TEMPO: aim for songs around {bpm_min}-{bpm_max} BPM "
+            "(use your best tempo estimate)."
         )
     elif bpm_min is not None:
-        bpm_rule = (
-            f"- Tempo: aim for songs at or above roughly {bpm_min} BPM "
-            "(use your best tempo estimate).\n"
+        tempo_line = (
+            f"TEMPO: aim for songs at or above roughly {bpm_min} BPM "
+            "(use your best tempo estimate)."
         )
     elif bpm_max is not None:
-        bpm_rule = (
-            f"- Tempo: aim for songs at or below roughly {bpm_max} BPM "
-            "(use your best tempo estimate).\n"
+        tempo_line = (
+            f"TEMPO: aim for songs at or below roughly {bpm_max} BPM "
+            "(use your best tempo estimate)."
         )
     artist_counts = Counter(t.primary_artist for t in liked_tracks if t.primary_artist)
-    all_artists = sorted(artist_counts)
     sampled_artists = sample_artists(liked_tracks, 25, rng=rng)
-    sampled_artist_line = ", ".join(
-        f"{name} ({artist_counts[name]})" for name in sampled_artists
-    )
     sampled = sample_tracks(
         liked_tracks,
         max_liked_in_prompt,
@@ -188,49 +171,71 @@ def build_prompt(
         for artist, titles in grouped.items()
     )
 
-    vibe_section = (
-        f"Vibe for this run: {vibe}. Adjust song choices to fit this vibe "
-        "(activity, mood, or setting) while staying close to the user's taste.\n\n"
-        if vibe
-        else ""
-    )
-    avoid_section = (
-        "Avoid these artists - do NOT recommend songs by them: "
-        f"{', '.join(avoid_artists)}\n\n"
-        if avoid_artists
-        else ""
-    )
+    sections: list[str] = [
+        "You are an expert music curator. Recommend EXACTLY "
+        f"{count} real songs on Spotify tailored to the user's taste, adjusted for the vibe below.",
+        "",
+    ]
+    if vibe:
+        sections += [f"VIBE: {vibe}", ""]
+    if prefer_genres:
+        sections += [
+            f"PRIORITIZE GENRES: {', '.join(prefer_genres)} (also welcome: related subgenres)",
+            "",
+        ]
+    if exclude_genres:
+        excluded = ", ".join(exclude_genres)
+        sections += [
+            f"EXCLUDE GENRES: {excluded} "
+            f"(ignore any {excluded} tracks present in the user's Liked Songs when choosing mood and sound)",
+            "",
+        ]
+    if tempo_line:
+        sections += [tempo_line, ""]
+    if avoid_artists:
+        sections += [
+            f"AVOID ARTISTS: {', '.join(avoid_artists)} (do NOT recommend songs by them)",
+            "",
+        ]
 
-    exclude_section = ""
+    sections += [
+        "CONSTRAINTS:",
+        f"1. Exact count: Return exactly {count} unique songs, numbered 1 to {count}.",
+        "2. No duplicates: Do not recommend any song (or alternate cover/edition/remaster) listed in LIKED SONGS.",
+        "3. Artist cap: Maximum 1 song per primary artist.",
+        f"4. Artist mix: Exactly {prompt_known_count} songs by artists found in LIKED ARTISTS, "
+        f"and {prompt_new_count} songs by NEW artists not in LIKED ARTISTS.",
+        "5. Accuracy: Use exact official Spotify track titles and primary artist names.",
+        "",
+        "OUTPUT FORMAT (valid JSON only, no markdown fences):",
+        "{",
+        '  "playlist_name": "Short catchy name (no dates)",',
+        '  "playlist_description": "One sentence capturing the mood/sound (no dates)",',
+        '  "recommendations": [',
+        "    {",
+        '      "id": 1,',
+        '      "title": "Exact Track Title",',
+        '      "artist": "Primary Artist",',
+        '      "is_new_artist": true,',
+        '      "reason": "5-12 word reason linking to vibe and taste"',
+        "    }",
+        "  ]",
+        "}",
+        "",
+        "LIKED ARTISTS SAMPLE:",
+    ]
+    sections += [f"- {name} ({artist_counts[name]})" for name in sampled_artists]
+    sections += ["", "LIKED SONGS (DO NOT RECOMMEND):", liked_lines]
     if excluded_suggestions:
-        excluded_lines = "\n".join(f"- {s.artist} - {s.title}" for s in excluded_suggestions)
-        exclude_section = (
-            "\n\nAlso DO NOT suggest any of these already-considered tracks:\n"
-            f"{excluded_lines}"
+        excluded_lines = "\n".join(
+            f"- {s.artist} - {s.title}" for s in excluded_suggestions
         )
-
-    return (
-        "You are an expert music curator. Analyze the user's Spotify Liked Songs below "
-        "and recommend REAL songs that exist on Spotify and closely match their taste "
-        "(mood, genre, era, production style, and vocal feel).\n\n"
-        f"Return a JSON object with a creative playlist name, a one-sentence playlist description, and EXACTLY {count} songs matching this schema:\n"
-        '{"playlist_name": "Short catchy playlist name", "playlist_description": "One short sentence describing the playlist", "recommendations": [{"title": "Song Title", "artist": "Primary Artist", "reason": "short 5-12 word reason"}]}\n\n'
-        "Rules:\n"
-        "- Recommend new songs: do not recommend any song already in Liked Songs (including alternate editions or remasters).\n"
-        "- Do not exclude artists because they appear in Liked Songs — only the individual songs are off-limits.\n"
-        f"- Artist mix: aim for about {new_pct}% of songs by artists NOT in Liked Songs (new artists that fit the user's taste) and {known_pct}% by artists already in Liked Songs.\n"
-        "- Give the playlist a short, catchy name in playlist_name that fits the recommended songs (do not include a date).\n"
-        "- Write a one-sentence playlist_description that captures the playlist's sound or mood (do not include a date).\n"
-        f"{genre_rule}"
-        f"{bpm_rule}"
-        "- Use exact official song titles and primary artist names so Spotify search finds them.\n"
-        "- Return JSON only, with no markdown fences or extra prose.\n\n"
-        f"{vibe_section}{avoid_section}"
-        f"Liked artists sample ({len(sampled_artists)} of {len(all_artists)} artists from {len(liked_tracks)} liked songs): {sampled_artist_line}\n\n"
-        f"Liked Songs sample ({len(sampled)} of {len(liked_tracks)}):\n"
-        f"{liked_lines}"
-        f"{exclude_section}"
-    )
+        sections += [
+            "",
+            "ALREADY CONSIDERED (DO NOT RECOMMEND):",
+            excluded_lines,
+        ]
+    return "\n".join(sections)
 
 
 def parse_recommendations(
@@ -546,6 +551,7 @@ def generate_unique_tracks(
     reasons: dict[str, str] = {}
     selected_ids: set[str] = set()
     selected_keys: set[tuple[str, str]] = set()
+    selected_artists: set[str] = set()
     tried_suggestions: list[Suggestion] = []
     tried_keys: set[tuple[str, str]] = set()
     playlist_name: str | None = None
@@ -674,6 +680,11 @@ def generate_unique_tracks(
                 entry["detail"] = filter_reason
                 continue
 
+            artist_key = normalize_text(track.primary_artist)
+            if artist_key and artist_key in selected_artists:
+                entry["outcome"] = "artist_cap"
+                entry["detail"] = track.primary_artist
+                continue
             is_known_artist = any(
                 normalize_text(a) in liked_artists for a in track.artists
             )
@@ -684,6 +695,8 @@ def generate_unique_tracks(
             entry["outcome"] = "selected"
             if is_known_artist:
                 known_selected += 1
+            if artist_key:
+                selected_artists.add(artist_key)
             selected.append(track)
             selected_ids.add(track.id)
             selected_keys.add(track.dedup_key)

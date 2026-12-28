@@ -206,32 +206,27 @@ class RecommenderTest(unittest.TestCase):
             vibe="running",
             avoid_artists=["Bad Artist", "Worse Artist"],
         )
+        self.assertIn("VIBE: running", prompt)
         self.assertIn(
-            "Vibe for this run: running. Adjust song choices to fit this vibe "
-            "(activity, mood, or setting) while staying close to the user's taste.",
-            prompt,
-        )
-        self.assertIn(
-            "Avoid these artists - do NOT recommend songs by them: Bad Artist, Worse Artist",
+            "AVOID ARTISTS: Bad Artist, Worse Artist (do NOT recommend songs by them)",
             prompt,
         )
 
     def test_build_prompt_omits_vibe_and_avoid_by_default(self):
         liked = [Track(id="1", uri="u1", name="Liked Song", artists=("Liked Artist",))]
         prompt = build_prompt(liked, 3)
-        self.assertNotIn("Vibe for this run:", prompt)
-        self.assertNotIn("Avoid these artists", prompt)
+        self.assertNotIn("VIBE:", prompt)
+        self.assertNotIn("AVOID ARTISTS:", prompt)
 
-    def test_build_prompt_new_songs_without_excluding_liked_artists(self):
+    def test_build_prompt_artist_mix_allows_liked_artists(self):
         liked = [Track(id="1", uri="u1", name="Liked Song", artists=("Queen",))]
         prompt = build_prompt(liked, 3)
-        self.assertIn("Do not exclude artists because they appear in Liked Songs", prompt)
-        # Neutral: no push toward same-artist songs, and no push away from them.
-        self.assertNotIn("encouraged", prompt)
-        self.assertNotIn(
-            "Favor discovering fresh songs and related artists over just repeating the same top hits.",
+        self.assertIn(
+            "4. Artist mix: Exactly 1 songs by artists found in LIKED ARTISTS, "
+            "and 2 songs by NEW artists not in LIKED ARTISTS.",
             prompt,
         )
+        self.assertNotIn("encouraged", prompt)
 
     def test_generate_unique_tracks_allows_other_song_by_liked_artist(self):
         liked = [Track(id="liked1", uri="u:liked1", name="Bohemian Rhapsody", artists=("Queen",))]
@@ -363,11 +358,14 @@ class RecommenderTest(unittest.TestCase):
         prompt = build_prompt(
             [Track(id="1", uri="u1", name="Song", artists=("Artist",))], 3
         )
-        self.assertIn('"playlist_name": "Short catchy playlist name"', prompt)
+        self.assertIn('"playlist_name": "Short catchy name (no dates)"', prompt)
         self.assertIn(
-            '"playlist_description": "One short sentence describing the playlist"',
+            '"playlist_description": "One sentence capturing the mood/sound (no dates)"',
             prompt,
         )
+        self.assertIn('"is_new_artist": true', prompt)
+        self.assertIn("OUTPUT FORMAT (valid JSON only, no markdown fences):", prompt)
+
     def test_build_prompt_includes_preferred_genres_rule(self):
         prompt = build_prompt(
             [Track(id="1", uri="u1", name="Song", artists=("Artist",))],
@@ -375,12 +373,11 @@ class RecommenderTest(unittest.TestCase):
             prefer_genres=["rock", "metal", "soul"],
         )
         self.assertIn(
-            "Favor songs from these genres or related subgenres: rock, metal, soul",
+            "PRIORITIZE GENRES: rock, metal, soul (also welcome: related subgenres)",
             prompt,
         )
-        self.assertIn("Treat spelling, spacing, and hyphen variants", prompt)
         self.assertNotIn(
-            "Favor songs from these genres",
+            "PRIORITIZE GENRES:",
             build_prompt(
                 [Track(id="1", uri="u1", name="Song", artists=("Artist",))], 3
             ),
@@ -393,12 +390,13 @@ class RecommenderTest(unittest.TestCase):
             exclude_genres=["rap", "hip-hop"],
         )
         self.assertIn(
-            "Do NOT recommend songs from these genres or related subgenres: rap, hip-hop",
+            "EXCLUDE GENRES: rap, hip-hop "
+            "(ignore any rap, hip-hop tracks present in the user's Liked Songs "
+            "when choosing mood and sound)",
             prompt,
         )
-        self.assertIn("hip-hop = hip hop = hiphop", prompt)
         self.assertNotIn(
-            "excluded genres",
+            "EXCLUDE GENRES:",
             build_prompt(
                 [Track(id="1", uri="u1", name="Song", artists=("Artist",))], 3
             ),
@@ -432,9 +430,9 @@ class RecommenderTest(unittest.TestCase):
             Track(id="3", uri="u3", name="Liked 3", artists=("Fairuz",)),
         ]
         prompt = build_prompt(tracks, 3, rng=random.Random(1))
-        self.assertIn("Liked artists sample (2 of 2 artists", prompt)
-        self.assertNotIn("Top liked artists", prompt)
-        self.assertIn("Queen (2)", prompt)
+        self.assertIn("LIKED ARTISTS SAMPLE:", prompt)
+        self.assertIn("LIKED SONGS (DO NOT RECOMMEND):", prompt)
+        self.assertIn("- Queen (2)", prompt)
         self.assertIn("- Queen (2): Liked 1; Liked 2", prompt)
         self.assertIn("- Fairuz (1): Liked 3", prompt)
 
@@ -443,9 +441,10 @@ class RecommenderTest(unittest.TestCase):
             [Track(id="1", uri="u1", name="Song", artists=("Artist",))], 20
         )
         self.assertIn(
-            "aim for about 50% of songs by artists NOT in Liked Songs", prompt
+            "4. Artist mix: Exactly 10 songs by artists found in LIKED ARTISTS, "
+            "and 10 songs by NEW artists not in LIKED ARTISTS.",
+            prompt,
         )
-        self.assertIn("50% by artists already in Liked Songs", prompt)
 
     def test_build_prompt_includes_bpm_range(self):
         liked = [Track(id="1", uri="u1", name="Song", artists=("Artist",))]
@@ -455,7 +454,7 @@ class RecommenderTest(unittest.TestCase):
         self.assertIn("aim for songs at or above roughly 100 BPM", only_min)
         only_max = build_prompt(liked, 3, bpm_max=120)
         self.assertIn("aim for songs at or below roughly 120 BPM", only_max)
-        self.assertNotIn("Tempo:", build_prompt(liked, 3))
+        self.assertNotIn("TEMPO:", build_prompt(liked, 3))
 
     def test_build_prompt_uses_custom_new_artist_ratio(self):
         prompt = build_prompt(
@@ -464,9 +463,10 @@ class RecommenderTest(unittest.TestCase):
             new_artist_ratio=0.7,
         )
         self.assertIn(
-            "aim for about 70% of songs by artists NOT in Liked Songs", prompt
+            "4. Artist mix: Exactly 6 songs by artists found in LIKED ARTISTS, "
+            "and 14 songs by NEW artists not in LIKED ARTISTS.",
+            prompt,
         )
-        self.assertIn("30% by artists already in Liked Songs", prompt)
 
     def test_call_opencode_uses_go_endpoint_headers_and_model(self):
         captured = {}
@@ -718,11 +718,15 @@ class RecommenderTest(unittest.TestCase):
         self.assertEqual([t.id for t in selected], ["good1"])
 
     def test_generate_unique_tracks_caps_known_artist_songs_at_half(self):
-        liked = [Track(id="l1", uri="u:l1", name="Liked Song", artists=("Queen",))]
+        known_artists = ["Queen", "David Bowie", "Elton John"]
+        liked = [
+            Track(id=f"l{i}", uri=f"u:l{i}", name=f"Liked {i}", artists=(artist,))
+            for i, artist in enumerate(known_artists)
+        ]
         search_map = {}
-        for i in range(3):
-            search_map[(f"Known {i}", "Queen")] = Track(
-                id=f"k{i}", uri=f"u:k{i}", name=f"Known {i}", artists=("Queen",)
+        for i, artist in enumerate(known_artists):
+            search_map[(f"Known {i}", artist)] = Track(
+                id=f"k{i}", uri=f"u:k{i}", name=f"Known {i}", artists=(artist,)
             )
             search_map[(f"New {i}", f"New Artist {i}")] = Track(
                 id=f"n{i}",
@@ -733,7 +737,8 @@ class RecommenderTest(unittest.TestCase):
 
         def fake_suggest(prompt, **kwargs):
             return [
-                Suggestion(f"Known {i}", "Queen", "known artist") for i in range(3)
+                Suggestion(f"Known {i}", artist, "known artist")
+                for i, artist in enumerate(known_artists)
             ] + [
                 Suggestion(f"New {i}", f"New Artist {i}", "new artist") for i in range(3)
             ]
@@ -753,6 +758,46 @@ class RecommenderTest(unittest.TestCase):
         self.assertEqual([t.id for t in selected], ["k0", "k1", "n0", "n1"])
         outcomes = {s["title"]: s["outcome"] for s in events[0]["suggestions"]}
         self.assertEqual(outcomes["Known 2"], "known_artist_quota")
+
+    def test_generate_unique_tracks_caps_one_song_per_primary_artist(self):
+        liked = [Track(id="l1", uri="u:l1", name="Liked Song", artists=("Liked Artist",))]
+        search_map = {
+            ("Same 1", "Same Artist"): Track(
+                id="s1", uri="u:s1", name="Same 1", artists=("Same Artist",)
+            ),
+            ("Same 2", "Same Artist"): Track(
+                id="s2", uri="u:s2", name="Same 2", artists=("Same Artist",)
+            ),
+            ("Other", "Other Artist"): Track(
+                id="o1", uri="u:o1", name="Other", artists=("Other Artist",)
+            ),
+        }
+
+        def fake_suggest(prompt, **kwargs):
+            return [
+                Suggestion("Same 1", "Same Artist", "first"),
+                Suggestion("Same 2", "Same Artist", "second"),
+                Suggestion("Other", "Other Artist", "other"),
+            ]
+
+        events = []
+        selected, _, _, _ = generate_unique_tracks(
+            liked,
+            _FakeSearcher(search_map),
+            provider="opencode",
+            api_key="k",
+            model="m",
+            target_count=2,
+            suggest_fn=fake_suggest,
+            new_artist_ratio=0,
+            on_round=events.append,
+        )
+        self.assertEqual([t.id for t in selected], ["s1", "o1"])
+        outcomes = {
+            s["title"]: (s["outcome"], s["detail"])
+            for s in events[0]["suggestions"]
+        }
+        self.assertEqual(outcomes["Same 2"], ("artist_cap", "Same Artist"))
 
     def test_generate_unique_tracks_excludes_rejected_liked_and_history_next_round(self):
         liked = [Track(id="l1", uri="u:l1", name="Liked Song", artists=("Liked Artist",))]
@@ -914,7 +959,7 @@ class RecommenderTest(unittest.TestCase):
         )
 
         self.assertEqual(len(prompts), 3)
-        self.assertTrue(all("EXACTLY 50 songs" in p for p in prompts))
+        self.assertTrue(all("EXACTLY 50 real songs" in p for p in prompts))
 
     def test_generate_unique_tracks_emits_round_outcomes(self):
         liked = [Track(id="l1", uri="u:l1", name="Liked Song", artists=("Liked Artist",))]
