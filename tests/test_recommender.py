@@ -435,6 +435,90 @@ class RecommenderTest(unittest.TestCase):
         )
         self.assertEqual([t.id for t in selected], ["good1"])
 
+    def test_generate_unique_tracks_emits_round_outcomes(self):
+        liked = [Track(id="l1", uri="u:l1", name="Liked Song", artists=("Liked Artist",))]
+        search_map = {
+            ("Fresh Song", "Fresh Artist"): Track(
+                id="f1", uri="u:f1", name="Fresh Song", artists=("Fresh Artist",)
+            ),
+            ("Other Song", "Other Artist"): Track(
+                id="f2", uri="u:f2", name="Other Song", artists=("Other Artist",)
+            ),
+        }
+        rounds = [
+            [
+                Suggestion("Liked Song", "Liked Artist", "dup"),
+                Suggestion("Avoided Song", "Bad Artist", "skip"),
+                Suggestion("Old Song", "Old Artist", "history"),
+                Suggestion("Ghost Song", "Ghost Artist", "missing"),
+                Suggestion("Fresh Song", "Fresh Artist", "keep"),
+            ],
+            [
+                Suggestion("Fresh Song", "Fresh Artist", "again"),
+                Suggestion("Other Song", "Other Artist", "keep too"),
+            ],
+        ]
+        call_idx = 0
+        prompts_seen = []
+
+        def fake_suggest(prompt, **kwargs):
+            nonlocal call_idx
+            prompts_seen.append(prompt)
+            res = rounds[call_idx]
+            call_idx += 1
+            return res
+
+        events = []
+        selected, _ = generate_unique_tracks(
+            liked,
+            _FakeSearcher(search_map),
+            provider="gemini",
+            api_key="k",
+            model="m",
+            target_count=2,
+            suggest_fn=fake_suggest,
+            avoid_artists=["Bad Artist"],
+            excluded_dedup_keys={("old song", "old artist")},
+            on_round=events.append,
+        )
+
+        self.assertEqual(len(events), 2)
+        self.assertEqual(events[0]["prompt"], prompts_seen[0])
+        self.assertEqual(events[1]["prompt"], prompts_seen[1])
+        outcomes = {s["title"]: s["outcome"] for s in events[0]["suggestions"]}
+        self.assertEqual(
+            outcomes,
+            {
+                "Liked Song": "liked",
+                "Avoided Song": "avoided",
+                "Old Song": "history",
+                "Ghost Song": "not_on_spotify",
+                "Fresh Song": "selected",
+            },
+        )
+        self.assertEqual(events[1]["suggestions"][0]["outcome"], "already_tried")
+        self.assertEqual(events[1]["suggestions"][1]["outcome"], "selected")
+        self.assertEqual([t.id for t in selected], ["f1", "f2"])
+
+    def test_generate_unique_tracks_no_event_on_failed_round(self):
+        liked = [Track(id="l1", uri="u:l1", name="Liked Song", artists=("Liked Artist",))]
+
+        def failing_suggest(prompt, **kwargs):
+            raise RuntimeError("LLM down")
+
+        events = []
+        with self.assertRaises(RuntimeError):
+            generate_unique_tracks(
+                liked,
+                _FakeSearcher({}),
+                provider="gemini",
+                api_key="k",
+                model="m",
+                suggest_fn=failing_suggest,
+                on_round=events.append,
+            )
+        self.assertEqual(events, [])
+
     def test_generate_unique_tracks_filters_liked_and_refills(self):
         liked = [Track(id="liked1", uri="u:liked1", name="Already Liked", artists=("Artist X",))]
         search_map = {

@@ -344,6 +344,7 @@ def generate_unique_tracks(
     excluded_dedup_keys: set[tuple[str, str]] | None = None,
     half_life_days: float = 365.0,
     max_per_artist: int = 0,
+    on_round: Callable[[dict], None] | None = None,
 ) -> tuple[list[Track], dict[str, str]]:
     """Ask the LLM for recommendations and resolve target_count tracks not in liked_tracks."""
     liked_ids = {t.id for t in liked_tracks}
@@ -384,22 +385,37 @@ def generate_unique_tracks(
             prompt, provider=provider, api_key=api_key, model=model, temperature=temperature
         )
 
+        outcomes: list[dict] = []
         for suggestion in suggestions:
+            entry = {
+                "title": suggestion.title,
+                "artist": suggestion.artist,
+                "reason": suggestion.reason,
+                "outcome": "",
+                "detail": "",
+            }
+            outcomes.append(entry)
             if len(selected) >= target_count:
-                break
-            if normalize_text(suggestion.artist) in avoid_norm:
+                entry["outcome"] = "over_target"
                 continue
-            if (
-                suggestion.dedup_key in liked_keys
-                or suggestion.dedup_key in tried_keys
-                or suggestion.dedup_key in excluded_keys
-            ):
+            if normalize_text(suggestion.artist) in avoid_norm:
+                entry["outcome"] = "avoided"
+                continue
+            if suggestion.dedup_key in liked_keys:
+                entry["outcome"] = "liked"
+                continue
+            if suggestion.dedup_key in excluded_keys:
+                entry["outcome"] = "history"
+                continue
+            if suggestion.dedup_key in tried_keys:
+                entry["outcome"] = "already_tried"
                 continue
             tried_keys.add(suggestion.dedup_key)
             tried_suggestions.append(suggestion)
 
             track = searcher.search_track(suggestion.title, suggestion.artist)
             if track is None:
+                entry["outcome"] = "not_on_spotify"
                 continue
             if (
                 track.id in liked_ids
@@ -410,13 +426,18 @@ def generate_unique_tracks(
                 or track.dedup_key in excluded_keys
                 or any(normalize_text(a) in avoid_norm for a in track.artists)
             ):
+                entry["outcome"] = "excluded_after_resolution"
                 continue
 
+            entry["outcome"] = "selected"
             selected.append(track)
             selected_ids.add(track.id)
             selected_keys.add(track.dedup_key)
             if suggestion.reason:
                 reasons[track.id] = suggestion.reason
+
+        if on_round is not None:
+            on_round({"round": round_num, "prompt": prompt, "suggestions": outcomes})
 
         if on_status:
             on_status(f"Matched {len(selected)}/{target_count} unique Spotify tracks so far.")
