@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 import re
+import unicodedata
 
 _PAREN_NOISE_RE = re.compile(
     r"\s*[\(\[][^\)\]]*(?:remaster(?:ed)?|feat\.?|ft\.?|version|edit|mix|mono|stereo|deluxe|bonus|live)[^\)\]]*[\)\]]",
@@ -10,7 +11,6 @@ _DASH_NOISE_RE = re.compile(
     re.IGNORECASE,
 )
 _FEAT_INLINE_RE = re.compile(r"\s+(?:feat\.?|ft\.?)\s+.*$", re.IGNORECASE)
-_NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
 _LIVE_TITLE_RE = re.compile(
     r"[\(\[][^\)\]]*\blive\b[^\)\]]*[\)\]]|\s[-–—]\s*live\b|\blive\s+(?:at|in|from|on)\b",
     re.IGNORECASE,
@@ -23,8 +23,13 @@ def is_live_title(name: str) -> bool:
 
 
 def normalize_text(value: str) -> str:
-    """Lowercase and strip punctuation/extra whitespace for fuzzy matching."""
-    return _NON_ALNUM_RE.sub(" ", value.lower()).strip()
+    """Fold case/width and replace punctuation with spaces while keeping all scripts."""
+    raw = unicodedata.normalize("NFKC", value).casefold().strip()
+    cleaned = " ".join(
+        "".join(ch if ch.isalnum() else " " for ch in raw).split()
+    )
+    # Punctuation/emoji-only values keep their raw text so distinct titles never collapse to "".
+    return cleaned or raw
 
 
 def normalize_title(title: str) -> str:

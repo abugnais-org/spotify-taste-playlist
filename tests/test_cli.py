@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from spotify_taste import cli
-from spotify_taste.config import AppConfig
+from spotify_taste.config import AppConfig, DEFAULT_TOKEN_PATH
 from spotify_taste.models import Playlist, Track, normalize_text, normalize_title
 from spotify_taste.store import TasteStore
 
@@ -24,7 +24,7 @@ class CliTest(unittest.TestCase):
         return AppConfig(
             spotify_client_id="cid",
             spotify_redirect_uri="http://127.0.0.1:8888/callback",
-            token_path=cli.DEFAULT_TOKEN_PATH,
+            token_path=DEFAULT_TOKEN_PATH,
             gemini_api_key="gem-key",
             gemini_model="gemini-3.5-flash",
             openai_api_key=None,
@@ -232,7 +232,11 @@ class CliTest(unittest.TestCase):
         self.assertEqual(code, 0)
         mock_find.assert_called_once_with("Running Mix")
         mock_tracks.assert_called_once_with("plold")
-        mock_add.assert_called_once_with("plold", ["spotify:track:r1"])
+        mock_add.assert_called_once()
+        add_args = mock_add.call_args
+        self.assertEqual(add_args.args[0], "plold")
+        self.assertEqual([t.id for t in add_args.args[1]], ["r1"])
+        self.assertEqual(add_args.kwargs["playlist_name"], "Running Mix")
         mock_build.assert_not_called()
         kwargs = mock_gen.call_args.kwargs
         self.assertIn("old1", kwargs["excluded_track_ids"])
@@ -298,31 +302,81 @@ class CliTest(unittest.TestCase):
         self.assertEqual(code, 0)
         mock_find.assert_not_called()
         mock_tracks.assert_called_once_with(playlist_id)
-        mock_add.assert_called_once_with(playlist_id, ["spotify:track:r1"])
+        mock_add.assert_called_once()
+        add_args = mock_add.call_args
+        self.assertEqual(add_args.args[0], playlist_id)
+        self.assertEqual([t.id for t in add_args.args[1]], ["r1"])
 
-    def test_import_playlist_records_history_and_excludes_tracks(self):
+    def test_import_playlist_imports_and_exits_without_generating(self):
         old = Track(id="old1", uri="spotify:track:old1", name="Old Song", artists=("Old Artist",))
         with patch.object(
             cli.SpotifyClient, "get_playlist_tracks", return_value=("Old Mix", [old])
         ) as mock_playlist:
-            code, mock_gen, _, stdout, _, _ = self._invoke_cli(
-                [
-                    "--count", "1", "--dry-run",
-                    "--import-playlist", "https://open.spotify.com/playlist/abc123xyz",
-                ]
+            code, mock_gen, mock_build, stdout, _, _ = self._invoke_cli(
+                ["--import-playlist", "https://open.spotify.com/playlist/abc123xyz"]
             )
 
         self.assertEqual(code, 0)
         mock_playlist.assert_called_once_with("abc123xyz")
+        mock_gen.assert_not_called()
+        mock_build.assert_not_called()
         self.assertIn("Imported 1 tracks", stdout)
+        store = TasteStore(self.db_path)
+        self.assertIn("old1", store.excluded_track_ids())
+
+        code, mock_gen, _, _, _, _ = self._invoke_cli(["--count", "1", "--dry-run"])
+        self.assertEqual(code, 0)
         kwargs = mock_gen.call_args.kwargs
         self.assertIn("old1", kwargs["excluded_track_ids"])
         self.assertIn(
             (normalize_title(old.name), normalize_text(old.primary_artist)),
             kwargs["excluded_dedup_keys"],
         )
-        store = TasteStore(self.db_path)
-        self.assertIn("old1", store.excluded_track_ids())
+
+    def test_partial_playlist_failure_reports_url_and_records_history(self):
+        from spotify_taste.spotify import PlaylistAddError
+
+        fake_cfg = self._fake_config()
+        liked = [Track(id="l1", uri="spotify:track:l1", name="Liked", artists=("Art",))]
+        rec = Track(id="r1", uri="spotify:track:r1", name="New Song", artists=("New Art",))
+        error = PlaylistAddError(
+            "failed after adding 0/1 tracks: timeout",
+            playlist_id="plpart",
+            playlist_name="My Finds",
+            playlist_url="https://open.spotify.com/playlist/plpart",
+            added_tracks=(),
+        )
+        with (
+            patch.object(cli.AppConfig, "from_env", return_value=fake_cfg),
+            patch.object(cli, "get_access_token", return_value="tok"),
+            patch.object(cli.SpotifyClient, "get_all_liked_tracks", return_value=liked),
+            patch.object(
+                cli, "generate_unique_tracks", return_value=([rec], {}, None, None)
+            ),
+            patch.object(cli.SpotifyClient, "build_playlist", side_effect=error),
+            patch("sys.stdout", new=io.StringIO()) as stdout,
+            patch("sys.stderr", new=io.StringIO()) as stderr,
+        ):
+            code = cli.main(
+                [
+                    "--count", "1", "--name", "My Finds",
+                    "--artifacts-dir", str(self.artifacts_dir),
+                ]
+            )
+
+        self.assertEqual(code, 1)
+        self.assertIn("Created playlist: My Finds", stdout.getvalue())
+        self.assertIn("https://open.spotify.com/playlist/plpart", stdout.getvalue())
+        self.assertIn("only 0/1 tracks were added", stderr.getvalue())
+        conn = sqlite3.connect(self.db_path)
+        row = conn.execute(
+            "SELECT playlist_id, playlist_name, playlist_url FROM runs WHERE playlist_id='plpart'"
+        ).fetchone()
+        conn.close()
+        self.assertEqual(
+            row,
+            ("plpart", "My Finds", "https://open.spotify.com/playlist/plpart"),
+        )
 
     def test_dry_run_skips_playlist_creation(self):
         fake_cfg = self._fake_config()
@@ -337,7 +391,12 @@ class CliTest(unittest.TestCase):
             patch.object(cli.SpotifyClient, "build_playlist") as mock_build,
             patch("sys.stdout", new=io.StringIO()) as stdout,
         ):
-            code = cli.main(["--count", "1", "--dry-run"])
+            code = cli.main(
+                [
+                    "--count", "1", "--dry-run",
+                    "--artifacts-dir", str(self.artifacts_dir),
+                ]
+            )
 
         self.assertEqual(code, 0)
         mock_build.assert_not_called()
@@ -363,7 +422,12 @@ class CliTest(unittest.TestCase):
             patch.object(cli.SpotifyClient, "build_playlist", return_value=created) as mock_build,
             patch("sys.stdout", new=io.StringIO()) as stdout,
         ):
-            code = cli.main(["--count", "1", "--name", "My Finds"])
+            code = cli.main(
+                [
+                    "--count", "1", "--name", "My Finds",
+                    "--artifacts-dir", str(self.artifacts_dir),
+                ]
+            )
 
         self.assertEqual(code, 0)
         mock_build.assert_called_once()

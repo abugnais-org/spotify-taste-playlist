@@ -9,10 +9,10 @@ import sys
 
 from .artifacts import RunRecorder, create_run_dir
 from .auth import clear_token, get_access_token
-from .config import AppConfig, DEFAULT_TOKEN_PATH, load_dotenv
+from .config import AppConfig, load_dotenv, resolve_token_path
 from .models import Playlist, Track
 from .recommender import generate_unique_tracks
-from .spotify import SpotifyClient, extract_playlist_id
+from .spotify import PlaylistAddError, SpotifyClient, extract_playlist_id
 from .store import TasteStore
 
 
@@ -196,8 +196,8 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="URL_OR_ID",
         help=(
-            "Import a playlist's tracks into history so they're not recommended again "
-            "(repeatable; needs playlist-read-private, so run --logout once after upgrading)."
+            "Import a playlist's tracks into history and exit, so they're not recommended "
+            "again (repeatable; needs playlist-read-private, so run --logout once after upgrading)."
         ),
     )
     parser.add_argument(
@@ -317,8 +317,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.logout:
-        load_dotenv()
-        token_path = Path(os.environ.get("SPOTIFY_TOKEN_PATH", str(DEFAULT_TOKEN_PATH)))
+        try:
+            load_dotenv()
+        except RuntimeError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+        token_path = resolve_token_path()
         removed = clear_token(token_path)
         if removed:
             print(f"Cleared cached Spotify token at {token_path}")
@@ -444,6 +448,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
                 return 1
             print(f"Imported {len(playlist_tracks)} tracks from playlist '{playlist_name}'.")
+
+        if args.import_playlist:
+            return 0
 
         rolling: dict | None = None
         if args.update:
@@ -620,25 +627,80 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(f"Artifacts: {recorder.run_dir}")
             return 0
 
-        if rolling is not None and rolling["exists"]:
-            spotify.add_tracks_to_playlist(rolling["id"], [track.uri for track in tracks])
-            playlist = Playlist(
-                id=rolling["id"],
-                name=rolling["name"],
-                url=rolling["url"],
-                tracks=tuple(tracks),
-            )
-            action_verb = "Updated"
-            action_past = "updated"
+        updating_existing = rolling is not None and rolling["exists"]
+        action_verb = "Updated" if updating_existing else "Created"
+        action_past = "updated" if updating_existing else "created"
+        playlist: Playlist | None = None
+        add_error: PlaylistAddError | None = None
+        if updating_existing:
+            assert rolling is not None
+            try:
+                spotify.add_tracks_to_playlist(
+                    rolling["id"],
+                    tracks,
+                    playlist_name=rolling["name"],
+                    playlist_url=rolling["url"],
+                )
+                playlist = Playlist(
+                    id=rolling["id"],
+                    name=rolling["name"],
+                    url=rolling["url"],
+                    tracks=tuple(tracks),
+                )
+            except PlaylistAddError as exc:
+                add_error = exc
         else:
-            playlist = spotify.build_playlist(
-                name=playlist_name,
-                tracks=tracks,
-                description=playlist_desc,
-                public=args.public,
+            try:
+                playlist = spotify.build_playlist(
+                    name=playlist_name,
+                    tracks=tracks,
+                    description=playlist_desc,
+                    public=args.public,
+                )
+            except PlaylistAddError as exc:
+                add_error = exc
+
+        if add_error is not None:
+            partial = Playlist(
+                id=add_error.playlist_id,
+                name=add_error.playlist_name,
+                url=add_error.playlist_url,
+                tracks=add_error.added_tracks,
             )
-            action_verb = "Created"
-            action_past = "created"
+            try:
+                store.record_created_run(
+                    provider=provider,
+                    model=model,
+                    seed=args.seed,
+                    temperature=args.temperature,
+                    theme=args.vibe,
+                    playlist_id=partial.id,
+                    playlist_name=partial.name,
+                    playlist_url=partial.url,
+                    tracks=list(partial.tracks),
+                )
+            except (OSError, sqlite3.Error) as exc:
+                print(
+                    f"Error: playlist was {action_past} but history was not recorded in "
+                    f"{config.db_path}: {exc}",
+                    file=sys.stderr,
+                )
+            print(f"\n{action_verb} playlist: {partial.name}")
+            print(f"URL: {partial.url}")
+            print(
+                f"Error: only {len(partial.tracks)}/{len(tracks)} tracks were added: {add_error}",
+                file=sys.stderr,
+            )
+            write_metadata(
+                partial,
+                planned_playlist_name=playlist_name,
+                planned_playlist_description=playlist_desc,
+            )
+            if recorder is not None:
+                print(f"Artifacts: {recorder.run_dir}")
+            return 1
+
+        assert playlist is not None
         try:
             store.record_created_run(
                 provider=provider,

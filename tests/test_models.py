@@ -40,6 +40,13 @@ class ModelsTest(unittest.TestCase):
         )
         self.assertEqual(liked.dedup_key, resolved.dedup_key)
 
+    def test_normalize_text_keeps_non_latin_scripts_and_symbols(self):
+        self.assertEqual(normalize_title("夜に駆ける"), "夜に駆ける")
+        self.assertNotEqual(normalize_title("夜に駆ける"), normalize_title("群青"))
+        self.assertEqual(normalize_title("!!!"), "!!!")
+        self.assertNotEqual(normalize_title("!!!"), normalize_title("???"))
+        self.assertEqual(normalize_title("SIGUE ＡＤＥＬＡＮＴＥ"), "sigue adelante")
+
     def test_display_formats_multiple_artists(self):
         track = Track(
             id="1",

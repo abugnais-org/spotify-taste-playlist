@@ -34,6 +34,20 @@ class _FakeResponse:
         return None
 
 
+class _RawResponse:
+    def __init__(self, body: bytes) -> None:
+        self._body = body
+
+    def read(self) -> bytes:
+        return self._body
+
+    def __enter__(self) -> "_RawResponse":
+        return self
+
+    def __exit__(self, *args) -> None:
+        return None
+
+
 class _FakeSearcher:
     def __init__(self, mapping: dict[tuple[str, str], Track]) -> None:
         self.mapping = mapping
@@ -296,6 +310,46 @@ class RecommenderTest(unittest.TestCase):
         self.assertEqual(name, "Late Night Soul")
         self.assertEqual(description, "Warm 70s soul for late drives.")
         self.assertEqual([(s.title, s.artist) for s in suggestions], [("T", "A")])
+
+    def test_parse_suggestions_keeps_distinct_non_latin_titles(self):
+        raw = (
+            '{"recommendations": ['
+            '{"title": "夜に駆ける", "artist": "YOASOBI", "reason": "a"},'
+            '{"title": "群青", "artist": "YOASOBI", "reason": "b"}'
+            "]}"
+        )
+        parsed = parse_suggestions(raw)
+        self.assertEqual([s.title for s in parsed], ["夜に駆ける", "群青"])
+
+    def test_post_json_invalid_json_becomes_runtime_error(self):
+        def fake_open(req, timeout=90):
+            return _RawResponse(b"<html>not json</html>")
+
+        with self.assertRaises(RuntimeError) as ctx:
+            _post_json(
+                "https://example.test",
+                {"x": 1},
+                {},
+                provider_label="Gemini",
+                opener=fake_open,
+            )
+        self.assertIn("Gemini returned invalid JSON", str(ctx.exception))
+
+    def test_call_gemini_malformed_candidates_becomes_runtime_error(self):
+        def fake_open(req, timeout=90):
+            return _FakeResponse({"candidates": [None]})
+
+        with self.assertRaises(RuntimeError) as ctx:
+            call_gemini("hi", api_key="k", model="m", opener=fake_open)
+        self.assertIn("Gemini returned no candidates", str(ctx.exception))
+
+    def test_call_openai_malformed_choices_becomes_runtime_error(self):
+        def fake_open(req, timeout=90):
+            return _FakeResponse({"choices": [None]})
+
+        with self.assertRaises(RuntimeError) as ctx:
+            call_openai("hi", api_key="k", model="m", opener=fake_open)
+        self.assertIn("OpenAI returned no choices", str(ctx.exception))
 
     def test_parse_recommendations_name_and_description_optional(self):
         suggestions, name, description = parse_recommendations(
@@ -662,6 +716,41 @@ class RecommenderTest(unittest.TestCase):
         self.assertEqual([t.id for t in selected], ["k0", "k1", "n0", "n1"])
         outcomes = {s["title"]: s["outcome"] for s in events[0]["suggestions"]}
         self.assertEqual(outcomes["Known 2"], "known_artist_quota")
+
+    def test_generate_unique_tracks_excludes_rejected_liked_and_history_next_round(self):
+        liked = [Track(id="l1", uri="u:l1", name="Liked Song", artists=("Liked Artist",))]
+        search_map = {
+            ("Fresh Song", "Fresh Artist"): Track(
+                id="f1", uri="u:f1", name="Fresh Song", artists=("Fresh Artist",)
+            ),
+        }
+        rounds = [
+            [
+                Suggestion("Liked Song", "Liked Artist", "dup"),
+                Suggestion("Old Song", "Old Artist", "history"),
+            ],
+            [Suggestion("Fresh Song", "Fresh Artist", "new")],
+        ]
+        captured_prompts = []
+
+        def fake_suggest(prompt, **kwargs):
+            captured_prompts.append(prompt)
+            return rounds[len(captured_prompts) - 1]
+
+        selected, _, _, _ = generate_unique_tracks(
+            liked,
+            _FakeSearcher(search_map),
+            provider="opencode",
+            api_key="k",
+            model="m",
+            target_count=1,
+            suggest_fn=fake_suggest,
+            excluded_dedup_keys={("old song", "old artist")},
+        )
+        self.assertEqual(len(captured_prompts), 2)
+        self.assertIn("- Liked Artist - Liked Song", captured_prompts[1])
+        self.assertIn("- Old Artist - Old Song", captured_prompts[1])
+        self.assertEqual([t.id for t in selected], ["f1"])
 
     def test_generate_unique_tracks_captures_playlist_name_and_description(self):
         liked = [Track(id="l1", uri="u:l1", name="Liked Song", artists=("Liked Artist",))]

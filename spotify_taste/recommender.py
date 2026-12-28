@@ -280,7 +280,18 @@ def _post_json(
         req = Request(url, data=data, headers=all_headers, method="POST")
         try:
             with opener(req, timeout=timeout) as resp:
-                return json.loads(resp.read().decode("utf-8"))
+                raw_bytes = resp.read()
+            try:
+                raw_text = raw_bytes.decode("utf-8")
+            except UnicodeDecodeError as exc:
+                raise RuntimeError(f"{provider_label} returned invalid UTF-8: {exc}") from exc
+            try:
+                payload = json.loads(raw_text)
+            except json.JSONDecodeError as exc:
+                raise RuntimeError(f"{provider_label} returned invalid JSON: {exc}") from exc
+            if not isinstance(payload, dict):
+                raise RuntimeError(f"{provider_label} returned an unexpected response")
+            return payload
         except HTTPError as exc:
             body = exc.read().decode("utf-8", errors="replace")
             if exc.code in LLM_RETRY_STATUSES and attempt < len(LLM_RETRY_DELAYS):
@@ -318,9 +329,18 @@ def call_gemini(
         opener=opener,
     )
     candidates = response.get("candidates") or []
-    if not candidates:
+    if (
+        not isinstance(candidates, list)
+        or not candidates
+        or not isinstance(candidates[0], dict)
+    ):
         raise RuntimeError(f"Gemini returned no candidates: {response}")
-    parts = (candidates[0].get("content") or {}).get("parts") or []
+    content = candidates[0].get("content") or {}
+    if not isinstance(content, dict):
+        raise RuntimeError(f"Gemini returned an unexpected response: {response}")
+    parts = content.get("parts") or []
+    if not isinstance(parts, list):
+        raise RuntimeError(f"Gemini returned an unexpected response: {response}")
     text = "".join(str(p.get("text", "")) for p in parts if isinstance(p, dict)).strip()
     if not text:
         raise RuntimeError("Gemini returned an empty response.")
@@ -359,9 +379,19 @@ def _call_openai_compatible(
         opener=opener,
     )
     choices = response.get("choices") or []
-    if not choices:
+    if (
+        not isinstance(choices, list)
+        or not choices
+        or not isinstance(choices[0], dict)
+    ):
         raise RuntimeError(f"{provider_label} returned no choices: {response}")
-    content = ((choices[0].get("message") or {}).get("content") or "").strip()
+    message = choices[0].get("message") or {}
+    if not isinstance(message, dict):
+        raise RuntimeError(f"{provider_label} returned an unexpected response: {response}")
+    content = message.get("content") or ""
+    if not isinstance(content, str):
+        raise RuntimeError(f"{provider_label} returned an unexpected response: {response}")
+    content = content.strip()
     if not content:
         raise RuntimeError(f"{provider_label} returned an empty response.")
     return content
@@ -543,12 +573,21 @@ def generate_unique_tracks(
                 continue
             if normalize_text(suggestion.artist) in avoid_norm:
                 entry["outcome"] = "avoided"
+                if suggestion.dedup_key not in tried_keys:
+                    tried_keys.add(suggestion.dedup_key)
+                    tried_suggestions.append(suggestion)
                 continue
             if suggestion.dedup_key in liked_keys:
                 entry["outcome"] = "liked"
+                if suggestion.dedup_key not in tried_keys:
+                    tried_keys.add(suggestion.dedup_key)
+                    tried_suggestions.append(suggestion)
                 continue
             if suggestion.dedup_key in excluded_keys:
                 entry["outcome"] = "history"
+                if suggestion.dedup_key not in tried_keys:
+                    tried_keys.add(suggestion.dedup_key)
+                    tried_suggestions.append(suggestion)
                 continue
             if suggestion.dedup_key in tried_keys:
                 entry["outcome"] = "already_tried"

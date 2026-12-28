@@ -15,6 +15,25 @@ MAX_PLAYLIST_ADD_BATCH = 100
 MAX_RETRIES = 3
 
 
+class PlaylistAddError(RuntimeError):
+    """Raised when adding tracks fails after a playlist exists (possibly partially filled)."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        playlist_id: str,
+        playlist_name: str,
+        playlist_url: str,
+        added_tracks: tuple[Track, ...],
+    ) -> None:
+        super().__init__(message)
+        self.playlist_id = playlist_id
+        self.playlist_name = playlist_name
+        self.playlist_url = playlist_url
+        self.added_tracks = added_tracks
+
+
 def extract_playlist_id(value: str) -> str:
     """Accept a Spotify playlist URL/URI or bare ID and return the playlist ID."""
     raw = value.strip()
@@ -27,7 +46,7 @@ def extract_playlist_id(value: str) -> str:
 
 
 def _parse_track(raw: dict[str, Any] | None, added_at: str = "") -> Track | None:
-    if not raw or raw.get("is_local"):
+    if not isinstance(raw, dict) or raw.get("is_local"):
         return None
     track_id = raw.get("id")
     uri = raw.get("uri")
@@ -61,24 +80,40 @@ def _parse_track(raw: dict[str, Any] | None, added_at: str = "") -> Track | None
     )
 
 
-def _artist_matches(candidate: Track, expected_artist: str) -> bool:
+def _artist_match_rank(candidate: Track, expected_artist: str) -> int | None:
+    """Return 0 for exact artist match, 1 for whole-word containment, else None."""
     expected = normalize_text(expected_artist)
     if not expected:
-        return True
+        return None
+    expected_tokens = expected.split()
+    best: int | None = None
     for artist in candidate.artists:
         norm = normalize_text(artist)
-        if norm == expected or expected in norm or norm in expected:
-            return True
-    return False
+        if not norm:
+            continue
+        if norm == expected:
+            return 0
+        tokens = norm.split()
+        if tokens and expected_tokens and (
+            set(expected_tokens) <= set(tokens) or set(tokens) <= set(expected_tokens)
+        ):
+            best = 1 if best is None else best
+    return best
+
+
+def _artist_matches(candidate: Track, expected_artist: str) -> bool:
+    return _artist_match_rank(candidate, expected_artist) is not None
 
 
 def _pick_best_match(candidates: list[Track], title: str, artist: str) -> Track | None:
-    """Pick the best candidate: album version beats live, exact title beats partial."""
+    """Pick the best candidate: exact artist, album version, then exact title."""
     norm_title = normalize_title(title)
-    matching_artist = [c for c in candidates if _artist_matches(c, artist)]
 
-    ranked: list[tuple[bool, int, int, Track]] = []
-    for index, candidate in enumerate(matching_artist):
+    ranked: list[tuple[int, bool, int, int, Track]] = []
+    for index, candidate in enumerate(candidates):
+        artist_rank = _artist_match_rank(candidate, artist)
+        if artist_rank is None:
+            continue
         cand_title = normalize_title(candidate.name)
         if cand_title == norm_title:
             title_rank = 0
@@ -87,10 +122,12 @@ def _pick_best_match(candidates: list[Track], title: str, artist: str) -> Track 
         else:
             continue
         # Index keeps Spotify's relevance order for candidates that tie.
-        ranked.append((is_live_title(candidate.name), title_rank, index, candidate))
+        ranked.append(
+            (artist_rank, is_live_title(candidate.name), title_rank, index, candidate)
+        )
     if not ranked:
         return None
-    return min(ranked)[3]
+    return min(ranked)[-1]
 
 
 class SpotifyClient:
@@ -130,12 +167,36 @@ class SpotifyClient:
             req = Request(url, data=data, headers=headers, method=method)
             try:
                 with self._opener(req, timeout=self._timeout) as resp:
-                    body = resp.read().decode("utf-8")
-                    return json.loads(body) if body else {}
+                    raw_bytes = resp.read()
+                try:
+                    raw_body = raw_bytes.decode("utf-8")
+                except UnicodeDecodeError as exc:
+                    raise RuntimeError(
+                        f"Spotify API returned invalid UTF-8 for {method} {url}: {exc}"
+                    ) from exc
+                if not raw_body:
+                    return {}
+                try:
+                    payload = json.loads(raw_body)
+                except json.JSONDecodeError as exc:
+                    raise RuntimeError(
+                        f"Spotify API returned invalid JSON for {method} {url}: {exc}"
+                    ) from exc
+                if not isinstance(payload, dict):
+                    raise RuntimeError(
+                        f"Spotify API returned an unexpected response for {method} {url}"
+                    )
+                return payload
             except HTTPError as exc:
                 if exc.code == 429 and attempt < MAX_RETRIES:
-                    retry_after = float(exc.headers.get("Retry-After", 1))
+                    try:
+                        retry_after = float(exc.headers.get("Retry-After", 1))
+                    except (TypeError, ValueError):
+                        retry_after = 1.0
                     self._sleep(max(retry_after, 0.5))
+                    continue
+                if exc.code >= 500 and method in ("GET", "HEAD") and attempt < MAX_RETRIES:
+                    self._sleep(0.5 * (attempt + 1))
                     continue
                 body = exc.read().decode("utf-8", errors="replace")
                 if exc.code == 401:
@@ -149,7 +210,9 @@ class SpotifyClient:
                     ) from exc
                 raise RuntimeError(f"Spotify API error ({exc.code}) for {method} {url}: {body}") from exc
             except OSError as exc:
-                if attempt < MAX_RETRIES:
+                # Never retry non-idempotent methods after an ambiguous network failure;
+                # the server may already have processed the request.
+                if method in ("GET", "HEAD") and attempt < MAX_RETRIES:
                     self._sleep(0.5 * (attempt + 1))
                     continue
                 detail = exc.reason if isinstance(exc, URLError) else str(exc)
@@ -163,7 +226,10 @@ class SpotifyClient:
         next_url: str | None = f"{API_BASE}/me/tracks?limit={MAX_LIKED_PAGE_SIZE}"
         while next_url:
             page = self._request("GET", next_url)
-            for item in page.get("items", []):
+            items = page.get("items") or []
+            if not isinstance(items, list):
+                raise RuntimeError(f"Spotify API returned an unexpected items list for {next_url}")
+            for item in items:
                 is_dict = isinstance(item, dict)
                 parsed = _parse_track(
                     item.get("track") if is_dict else None,
@@ -180,7 +246,10 @@ class SpotifyClient:
         next_url: str | None = f"{API_BASE}/me/playlists?limit=50"
         while next_url:
             page = self._request("GET", next_url)
-            playlists.extend(p for p in page.get("items", []) if isinstance(p, dict))
+            items = page.get("items") or []
+            if not isinstance(items, list):
+                raise RuntimeError(f"Spotify API returned an unexpected items list for {next_url}")
+            playlists.extend(p for p in items if isinstance(p, dict))
             next_url = page.get("next")
         return playlists
 
@@ -200,7 +269,10 @@ class SpotifyClient:
         next_url: str | None = f"{API_BASE}/playlists/{playlist_id}/items?limit=100"
         while next_url:
             page = self._request("GET", next_url)
-            for raw_item in page.get("items", []):
+            items = page.get("items") or []
+            if not isinstance(items, list):
+                raise RuntimeError(f"Spotify API returned an unexpected items list for {next_url}")
+            for raw_item in items:
                 if not isinstance(raw_item, dict):
                     continue
                 parsed = _parse_track(raw_item.get("item") or raw_item.get("track"))
@@ -218,7 +290,9 @@ class SpotifyClient:
             "/search",
             params={"q": query, "type": "track", "limit": bounded_limit},
         )
-        raw_items = (data.get("tracks") or {}).get("items", [])
+        tracks_obj = data.get("tracks")
+        raw_items = tracks_obj.get("items", []) if isinstance(tracks_obj, dict) else []
+        raw_items = raw_items if isinstance(raw_items, list) else []
         candidates = [t for t in (_parse_track(item) for item in raw_items) if t is not None]
         match = _pick_best_match(candidates, title, artist)
         if match is not None:
@@ -230,7 +304,11 @@ class SpotifyClient:
             "/search",
             params={"q": f"{title} {artist}", "type": "track", "limit": bounded_limit},
         )
-        fallback_items = (fallback_data.get("tracks") or {}).get("items", [])
+        fallback_tracks = fallback_data.get("tracks")
+        fallback_items = (
+            fallback_tracks.get("items", []) if isinstance(fallback_tracks, dict) else []
+        )
+        fallback_items = fallback_items if isinstance(fallback_items, list) else []
         fallback_candidates = [
             t for t in (_parse_track(item) for item in fallback_items) if t is not None
         ]
@@ -253,15 +331,34 @@ class SpotifyClient:
             },
         )
 
-    def add_tracks_to_playlist(self, playlist_id: str, track_uris: list[str]) -> None:
-        """Append track URIs in batches to POST /v1/playlists/{id}/items."""
-        for start in range(0, len(track_uris), MAX_PLAYLIST_ADD_BATCH):
-            batch = track_uris[start : start + MAX_PLAYLIST_ADD_BATCH]
-            self._request(
-                "POST",
-                f"/playlists/{playlist_id}/items",
-                payload={"uris": batch},
-            )
+    def add_tracks_to_playlist(
+        self,
+        playlist_id: str,
+        tracks: list[Track],
+        *,
+        playlist_name: str = "",
+        playlist_url: str = "",
+    ) -> None:
+        """Append tracks in batches; raise PlaylistAddError with progress on failure."""
+        url = playlist_url or f"https://open.spotify.com/playlist/{playlist_id}"
+        added: list[Track] = []
+        for start in range(0, len(tracks), MAX_PLAYLIST_ADD_BATCH):
+            batch = tracks[start : start + MAX_PLAYLIST_ADD_BATCH]
+            try:
+                self._request(
+                    "POST",
+                    f"/playlists/{playlist_id}/items",
+                    payload={"uris": [track.uri for track in batch]},
+                )
+            except RuntimeError as exc:
+                raise PlaylistAddError(
+                    f"failed after adding {len(added)}/{len(tracks)} tracks: {exc}",
+                    playlist_id=playlist_id,
+                    playlist_name=playlist_name or playlist_id,
+                    playlist_url=url,
+                    added_tracks=tuple(added),
+                ) from exc
+            added.extend(batch)
 
     def build_playlist(
         self,
@@ -271,9 +368,14 @@ class SpotifyClient:
         public: bool = False,
     ) -> Playlist:
         created = self.create_playlist(name=name, description=description, public=public)
-        playlist_id = str(created["id"])
+        playlist_id_raw = created.get("id") if isinstance(created, dict) else None
+        if not playlist_id_raw:
+            raise RuntimeError(f"Spotify returned an invalid playlist response: {created}")
+        playlist_id = str(playlist_id_raw)
         external_urls = created.get("external_urls") or {}
         url = str(external_urls.get("spotify", f"https://open.spotify.com/playlist/{playlist_id}"))
         if tracks:
-            self.add_tracks_to_playlist(playlist_id, [t.uri for t in tracks])
+            self.add_tracks_to_playlist(
+                playlist_id, tracks, playlist_name=name, playlist_url=url
+            )
         return Playlist(id=playlist_id, name=name, url=url, tracks=tuple(tracks))

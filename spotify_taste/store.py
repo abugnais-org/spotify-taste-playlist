@@ -1,4 +1,5 @@
 import json
+import os
 import sqlite3
 from collections.abc import Sequence
 from contextlib import closing
@@ -66,9 +67,14 @@ class TasteStore:
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.chmod(self.path.parent, 0o700)
+        except OSError:
+            pass
         with closing(sqlite3.connect(self.path)) as conn:
             with conn:
                 conn.executescript(_SCHEMA)
+                version = conn.execute("PRAGMA user_version").fetchone()[0]
                 columns = {
                     row[1] for row in conn.execute("PRAGMA table_info(search_cache)")
                 }
@@ -82,7 +88,22 @@ class TasteStore:
                 if migrated:
                     # Cached rows lack the new metadata; drop them so they're re-resolved.
                     conn.execute("DELETE FROM search_cache")
-                conn.execute("PRAGMA user_version = 2")
+                if version < 3:
+                    # Normalization rules changed (Unicode-safe keys): recompute stored keys
+                    # and clear cached search resolutions keyed with the old rules.
+                    for row_id, title, artist in conn.execute(
+                        "SELECT id, title, primary_artist FROM generated_tracks"
+                    ).fetchall():
+                        conn.execute(
+                            "UPDATE generated_tracks SET norm_title = ?, norm_artist = ? WHERE id = ?",
+                            (normalize_title(title), normalize_text(artist), row_id),
+                        )
+                    conn.execute("DELETE FROM search_cache")
+                conn.execute("PRAGMA user_version = 3")
+        try:
+            os.chmod(self.path, 0o600)
+        except OSError:
+            pass
 
     @staticmethod
     def _insert_run(

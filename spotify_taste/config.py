@@ -11,12 +11,22 @@ DEFAULT_OPENAI_MODEL = "gpt-6.2-sol"
 DEFAULT_OPENCODE_MODEL = "deepseek-v4.1-flash"
 
 
+def resolve_token_path(override: Path | None = None) -> Path:
+    if override is not None:
+        return override
+    return Path(os.environ.get("SPOTIFY_TOKEN_PATH", str(DEFAULT_TOKEN_PATH))).expanduser()
+
+
 def load_dotenv(path: Path | None = None) -> None:
     """Load simple KEY=VALUE pairs from a .env file without overriding existing env vars."""
     env_path = path if path is not None else Path(".env")
     if not env_path.is_file():
         return
-    for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+    try:
+        contents = env_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise RuntimeError(f"Could not read env file {env_path}: {exc}") from exc
+    for raw_line in contents.splitlines():
         line = raw_line.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue
@@ -31,14 +41,25 @@ def load_dotenv(path: Path | None = None) -> None:
 
 def validate_redirect_uri(redirect_uri: str) -> str:
     parsed = urlparse(redirect_uri)
-    if parsed.scheme not in ("http", "https") or not parsed.hostname:
-        raise RuntimeError(f"Invalid SPOTIFY_REDIRECT_URI: {redirect_uri!r}")
+    if parsed.scheme != "http" or not parsed.hostname:
+        raise RuntimeError(
+            f"SPOTIFY_REDIRECT_URI must be an http://127.0.0.1 URL: {redirect_uri!r}"
+        )
     if parsed.hostname.lower() == "localhost":
         raise RuntimeError(
             "Spotify blocks 'localhost' in redirect URIs. "
             "Use 'http://127.0.0.1:<port>/callback' instead."
         )
-    if parsed.port is None:
+    if parsed.hostname.lower() != "127.0.0.1":
+        raise RuntimeError(
+            "SPOTIFY_REDIRECT_URI must use the loopback address 127.0.0.1 "
+            f"(e.g. {DEFAULT_REDIRECT_URI})."
+        )
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise RuntimeError(f"Invalid port in SPOTIFY_REDIRECT_URI: {redirect_uri!r}") from exc
+    if port is None:
         raise RuntimeError(
             f"SPOTIFY_REDIRECT_URI must include an explicit port (e.g. {DEFAULT_REDIRECT_URI})."
         )
@@ -74,11 +95,7 @@ class AppConfig:
         redirect_uri = validate_redirect_uri(
             os.environ.get("SPOTIFY_REDIRECT_URI", DEFAULT_REDIRECT_URI).strip()
         )
-        resolved_token_path = (
-            token_path
-            if token_path is not None
-            else Path(os.environ.get("SPOTIFY_TOKEN_PATH", str(DEFAULT_TOKEN_PATH)))
-        )
+        resolved_token_path = resolve_token_path(token_path)
         resolved_db_path = Path(
             os.environ.get("SPOTIFY_DB_PATH", str(DEFAULT_DB_PATH))
         ).expanduser()

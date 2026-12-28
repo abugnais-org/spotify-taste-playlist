@@ -1,4 +1,5 @@
 import json
+import stat
 import tempfile
 import unittest
 from pathlib import Path
@@ -43,6 +44,22 @@ class ArtifactsTest(unittest.TestCase):
         self.assertEqual(rounds[0]["round"], 1)
         self.assertEqual(rounds[0]["suggestions"], [suggestion])
         self.assertNotIn("prompt", rounds[0])
+
+    def test_artifacts_directories_and_files_are_private(self):
+        run_dir = create_run_dir(self.base)
+        recorder = RunRecorder(run_dir)
+        recorder.record_round({"round": 1, "prompt": "PROMPT", "suggestions": []})
+        recorder.write_metadata({"provider": "opencode"})
+
+        self.assertEqual(stat.S_IMODE(self.base.stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE(run_dir.stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE((run_dir / "prompts").stat().st_mode), 0o700)
+        for path in (
+            run_dir / "prompts" / "round-1.txt",
+            run_dir / "suggestions.json",
+            run_dir / "metadata.json",
+        ):
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
 
     def test_write_metadata_round_trip(self):
         run_dir = create_run_dir(self.base)

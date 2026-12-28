@@ -2,6 +2,7 @@ import base64
 import hashlib
 import os
 from pathlib import Path
+import stat
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -29,6 +30,23 @@ class ConfigAndAuthTest(unittest.TestCase):
 
     def test_validate_redirect_uri_requires_port(self):
         self.assertRaises(RuntimeError, validate_redirect_uri, "http://127.0.0.1/callback")
+
+    def test_validate_redirect_uri_rejects_non_loopback_and_bad_port(self):
+        with self.assertRaises(RuntimeError):
+            validate_redirect_uri("https://evil.example.com:443/callback")
+        with self.assertRaises(RuntimeError):
+            validate_redirect_uri("http://0.0.0.0:8888/callback")
+        with self.assertRaises(RuntimeError):
+            validate_redirect_uri("http://127.0.0.1:abc/callback")
+
+    def test_token_path_env_override_expands_user(self):
+        with patch.dict(
+            os.environ,
+            {"SPOTIFY_CLIENT_ID": "cid", "SPOTIFY_TOKEN_PATH": "~/tok.json"},
+            clear=True,
+        ):
+            cfg = AppConfig.from_env(env_path=Path("/nonexistent-dir-for-test/.env"))
+        self.assertEqual(cfg.token_path, Path.home() / "tok.json")
 
     def test_load_config_and_provider_auto_selection(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -112,6 +130,64 @@ class ConfigAndAuthTest(unittest.TestCase):
             with self.assertRaises(RuntimeError) as ctx:
                 _post_form("https://example.test/token", {"grant_type": "x"})
         self.assertIn("Network error contacting Spotify auth: timed out", str(ctx.exception))
+
+    def _write_expired_token(self, token_path: Path) -> None:
+        token_path.write_text(
+            '{"access_token": "old", "refresh_token": "refresh-1", "expires_at": 0}',
+            encoding="utf-8",
+        )
+
+    def test_refresh_transient_failure_is_not_swallowed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            token_path = Path(tmp) / "token.json"
+            self._write_expired_token(token_path)
+            with (
+                patch(
+                    "spotify_taste.auth.refresh_access_token",
+                    side_effect=RuntimeError("Network error contacting Spotify auth: timed out"),
+                ),
+                patch("spotify_taste.auth.webbrowser.open") as mock_open,
+            ):
+                with self.assertRaises(RuntimeError) as ctx:
+                    get_access_token(
+                        "cid", "http://127.0.0.1:8888/callback", token_path
+                    )
+        self.assertIn("Could not refresh Spotify token", str(ctx.exception))
+        mock_open.assert_not_called()
+
+    def test_invalid_grant_refresh_falls_back_to_interactive_login(self):
+        class FakeServer:
+            def server_close(self):
+                return None
+
+        with tempfile.TemporaryDirectory() as tmp:
+            token_path = Path(tmp) / "token.json"
+            self._write_expired_token(token_path)
+            with (
+                patch(
+                    "spotify_taste.auth.refresh_access_token",
+                    side_effect=RuntimeError(
+                        'Spotify token request failed (400): {"error": "invalid_grant"}'
+                    ),
+                ),
+                patch(
+                    "spotify_taste.auth._make_callback_server",
+                    return_value=(FakeServer(), {}),
+                ),
+                patch("spotify_taste.auth._serve_callback", return_value="auth-code"),
+                patch("spotify_taste.auth.webbrowser.open") as mock_open,
+                patch(
+                    "spotify_taste.auth.exchange_code_for_token",
+                    return_value={"access_token": "new-token", "expires_at": 9999999999},
+                ),
+            ):
+                token = get_access_token(
+                    "cid", "http://127.0.0.1:8888/callback", token_path
+                )
+            mode = stat.S_IMODE(token_path.stat().st_mode)
+        self.assertEqual(token, "new-token")
+        mock_open.assert_called_once()
+        self.assertEqual(mode, 0o600)
 
     def test_get_access_token_uses_cached_unexpired_token(self):
         with tempfile.TemporaryDirectory() as tmp:

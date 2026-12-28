@@ -4,7 +4,13 @@ from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlparse
 
 from spotify_taste.models import Track
-from spotify_taste.spotify import SpotifyClient, _parse_track, extract_playlist_id
+from spotify_taste.spotify import (
+    PlaylistAddError,
+    SpotifyClient,
+    _artist_matches,
+    _parse_track,
+    extract_playlist_id,
+)
 
 
 class _FakeResponse:
@@ -153,6 +159,78 @@ class SpotifyClientTest(unittest.TestCase):
         self.assertFalse(track.explicit)
         self.assertIsNone(track.release_year)
         self.assertIsNone(track.duration_ms)
+
+    def test_artist_matches_rejects_substring_false_positives(self):
+        adele = Track(id="1", uri="u:1", name="Hello", artists=("Adele",))
+        asia = Track(id="2", uri="u:2", name="Chandelier", artists=("Asia",))
+        weeknd = Track(id="3", uri="u:3", name="Blinding Lights", artists=("The Weeknd",))
+        sia = Track(id="4", uri="u:4", name="Chandelier", artists=("Sia",))
+        self.assertFalse(_artist_matches(adele, "A"))
+        self.assertFalse(_artist_matches(asia, "Sia"))
+        self.assertTrue(_artist_matches(weeknd, "Weeknd"))
+        self.assertTrue(_artist_matches(sia, "Sia"))
+        self.assertFalse(_artist_matches(sia, ""))
+
+    def test_request_invalid_json_becomes_runtime_error(self):
+        class RawResponse:
+            def read(self):
+                return b"not json"
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return None
+
+        client = SpotifyClient("tok", opener=lambda req, timeout=30: RawResponse())
+        with self.assertRaises(RuntimeError) as ctx:
+            client.get_all_liked_tracks()
+        self.assertIn("invalid JSON", str(ctx.exception))
+
+    def test_post_timeout_is_not_retried(self):
+        attempts = 0
+        sleeps = []
+
+        def timing_out_open(req, timeout=30):
+            nonlocal attempts
+            attempts += 1
+            raise TimeoutError("timed out")
+
+        client = SpotifyClient("tok", opener=timing_out_open, sleep_fn=sleeps.append)
+        with self.assertRaises(RuntimeError):
+            client.create_playlist("Test")
+        self.assertEqual(attempts, 1)
+        self.assertEqual(sleeps, [])
+
+    def test_partial_add_failure_reports_created_playlist_and_progress(self):
+        tracks = [
+            Track(id=f"t{i}", uri=f"spotify:track:t{i}", name=f"Song {i}", artists=("A",))
+            for i in range(105)
+        ]
+        item_calls = 0
+
+        def fake_open(req, timeout=30):
+            nonlocal item_calls
+            if req.full_url.endswith("/me/playlists"):
+                return _FakeResponse(
+                    {
+                        "id": "pl123",
+                        "external_urls": {"spotify": "https://open.spotify.com/playlist/pl123"},
+                    }
+                )
+            item_calls += 1
+            if item_calls == 1:
+                return _FakeResponse({"snapshot_id": "snap1"})
+            raise TimeoutError("boom")
+
+        client = SpotifyClient("tok", opener=fake_open)
+        with self.assertRaises(PlaylistAddError) as ctx:
+            client.build_playlist("My Taste", tracks)
+        exc = ctx.exception
+        self.assertEqual(exc.playlist_id, "pl123")
+        self.assertEqual(exc.playlist_name, "My Taste")
+        self.assertEqual(exc.playlist_url, "https://open.spotify.com/playlist/pl123")
+        self.assertEqual([t.id for t in exc.added_tracks], [f"t{i}" for i in range(100)])
 
     def test_extract_playlist_id(self):
         self.assertEqual(

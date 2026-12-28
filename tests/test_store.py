@@ -1,5 +1,6 @@
 import os
 import sqlite3
+import stat
 import tempfile
 import unittest
 from pathlib import Path
@@ -88,7 +89,50 @@ class TasteStoreTest(unittest.TestCase):
         version = conn.execute("PRAGMA user_version").fetchone()[0]
         conn.close()
         self.assertTrue({"explicit", "release_year", "duration_ms"} <= columns)
-        self.assertEqual(version, 2)
+        self.assertEqual(version, 3)
+
+    def test_store_files_and_parent_dir_are_private(self):
+        path = Path(self._tmp.name) / "private" / "app.db"
+        TasteStore(path)
+        self.assertEqual(stat.S_IMODE(path.parent.stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+
+    def test_v3_migration_recomputes_generated_track_keys_and_clears_cache(self):
+        path = Path(self._tmp.name) / "v2.db"
+        store = TasteStore(path)
+        track = Track(
+            id="u1", uri="u:u1", name="夜に駆ける", artists=("YOASOBI",)
+        )
+        store.record_created_run(
+            provider="opencode",
+            model="m",
+            seed=None,
+            temperature=0.9,
+            theme=None,
+            playlist_id="pl1",
+            playlist_name="List",
+            playlist_url="url",
+            tracks=[track],
+        )
+        store.put_search_cache("Old", "Artist", track)
+        conn = sqlite3.connect(path)
+        conn.execute("UPDATE generated_tracks SET norm_title = '', norm_artist = ''")
+        conn.execute("PRAGMA user_version = 2")
+        conn.commit()
+        conn.close()
+
+        TasteStore(path)
+
+        conn = sqlite3.connect(path)
+        row = conn.execute(
+            "SELECT norm_title, norm_artist FROM generated_tracks"
+        ).fetchone()
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        cache_count = conn.execute("SELECT COUNT(*) FROM search_cache").fetchone()[0]
+        conn.close()
+        self.assertEqual(row, (normalize_title("夜に駆ける"), normalize_text("YOASOBI")))
+        self.assertEqual(version, 3)
+        self.assertEqual(cache_count, 0)
 
     def test_config_db_path_env_override_expands_user(self):
         with patch.dict(

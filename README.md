@@ -39,7 +39,7 @@ Common flags:
 - `--exclude-live`, `--clean` (`--no-explicit`), `--min-year`, `--max-year`, `--max-track-minutes` — track filters
 - `--bpm-min` / `--bpm-max` — prompt-guided tempo range (estimated, not a hard filter)
 - `--update NAME_OR_URL` — rolling playlist: append new tracks to the existing playlist, or create it with that exact name if missing
-- `--import-playlist URL_OR_ID` — exclude tracks from an existing playlist in future runs
+- `--import-playlist URL_OR_ID` — import an existing playlist's tracks into history and exit (so they're excluded in future runs)
 - `--name`, `--description`, `--public`, `--avoid ARTIST`, `--seed`, `--temperature`, `--provider`, `--model`
 - `--max-liked-in-prompt`, `--half-life-days`, `--max-per-artist`, `--allow-repeats`
 - `--no-artifacts`, `--artifacts-dir`, `--no-browser`, `--logout`
@@ -51,7 +51,7 @@ Common flags:
 - Suggestions are resolved on Spotify, preferring album versions over live recordings, and deduplicated against Liked Songs and previously generated playlists (remaster/edition suffixes ignored).
 - Song sampling is recency-weighted; the prompt shows a random sample of 25 liked artists and a sample of Liked Songs.
 - Your Liked Songs, run history, and search cache live in SQLite at `~/.config/spotify-taste-playlist/app.db`. Dry runs never exclude tracks.
-- Run artifacts (exact prompts, suggestions, metadata) are saved under `~/.config/spotify-taste-playlist/runs/`.
+- Run artifacts (exact prompts, suggestions, metadata) are saved privately under `~/.config/spotify-taste-playlist/runs/` (dirs `0700`, files `0600`).
 - `--update` and `--import-playlist` require the `playlist-read-private` scope; if your cached token predates it, run `--logout` once to re-authorize.
 - Built for Spotify's 2026 Web API rules (no deprecated `/recommendations`, `/audio-features`, `/related-artists`, or `/artists/{id}/top-tracks` endpoints).
 
