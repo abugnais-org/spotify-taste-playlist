@@ -5,7 +5,7 @@ Zero-dependency Python CLI app that:
 1. Connects to your Spotify account using **OAuth 2.0 PKCE** (no client secret needed).
 2. Fetches **all** of your Liked Songs (`GET /v1/me/tracks`).
 3. Sends your top artists and a diverse sample of your Liked Songs to **Gemini** or **ChatGPT (OpenAI)** to recommend tracks matching your taste.
-4. Resolves each suggestion on Spotify (`GET /v1/search`, respecting the Development Mode `limit <= 10` cap), deduplicates against **every** song in your Liked Songs (by track ID and normalized title/artist, ignoring `(Remastered)`, `(feat. ...)`, etc.), and loops if needed to fill your target count.
+4. Resolves each suggestion on Spotify (`GET /v1/search`, respecting the Development Mode `limit <= 10` cap), deduplicates against **every** song in your Liked Songs and tracks from earlier generated playlists (by track ID and normalized title/artist, ignoring `(Remastered)`, `(feat. ...)`, etc.), and loops if needed to fill your target count.
 5. Creates a new playlist via `POST /v1/me/playlists` and adds the tracks via `POST /v1/playlists/{id}/items`.
 
 Built for **Spotify's 2026 Web API rules** — does not use the deprecated `/recommendations`, `/audio-features`, `/related-artists`, `/artists/{id}/top-tracks`, or `POST /users/{id}/playlists` endpoints.
@@ -35,6 +35,7 @@ Fill in `SPOTIFY_CLIENT_ID` and at least one of `GEMINI_API_KEY` or `OPENAI_API_
 
 Optional overrides:
 - `SPOTIFY_REDIRECT_URI` (default: `http://127.0.0.1:8888/callback`)
+- `SPOTIFY_DB_PATH` (default: `~/.config/spotify-taste-playlist/app.db`)
 - `GEMINI_MODEL` (default: `gemini-3.5-flash`)
 - `OPENAI_MODEL` (default: `gpt-6.2-sol`)
 
@@ -63,9 +64,20 @@ Common flags:
 spotify-taste --count 20 --provider gemini --name "Late Night Finds"
 spotify-taste --provider openai --model gpt-6.2-sol --public
 spotify-taste --max-liked-in-prompt 300
+spotify-taste --seed 42 --theme "rainy Sunday soul" --avoid "Bad Artist" --temperature 0.7
+spotify-taste --allow-repeats   # include tracks from earlier generated playlists
 spotify-taste --no-browser   # print auth URL instead of opening browser
 spotify-taste --logout       # remove cached token (~/.config/spotify-taste-playlist/token.json)
 ```
+
+## History, cache, and reproducibility
+
+- Runs are recorded in a local SQLite database (`SPOTIFY_DB_PATH`, default above). Tracks from playlists that were actually created are excluded from future runs; use `--allow-repeats` to include them again. Dry runs are recorded but never exclude tracks.
+- Positive Spotify search resolutions are cached in the same database, so repeated suggestions don't re-hit `GET /v1/search`.
+- LLM calls retry HTTP 429/503 responses with 1s/2s/4s backoff.
+- `--seed` makes the liked-song sampling reproducible (the LLM's own output still varies), `--temperature` (0–2, default 0.9) controls randomness, `--theme` steers the prompt, and repeatable `--avoid ARTIST` both steers the prompt and hard-filters that artist.
+
+Planned later phases (not yet implemented): recency-weighted/stratified sampling (Phase 2), and per-run artifacts, CI, and scheduling notes (Phase 3). See `docs/superpowers/specs/2026-12-28-phased-core-history-design.md`.
 
 ## Run tests
 ```bash
