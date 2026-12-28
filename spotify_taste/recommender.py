@@ -379,6 +379,65 @@ def request_suggestions(
     return parse_suggestions(raw_text)
 
 
+def _parse_playlist_name(raw_text: str) -> str | None:
+    cleaned = _CODE_FENCE_RE.sub("", raw_text.strip()).strip()
+    try:
+        parsed = json.loads(cleaned)
+    except json.JSONDecodeError:
+        match = re.search(r"\{.*\}", cleaned, re.DOTALL)
+        if not match:
+            return None
+        try:
+            parsed = json.loads(match.group(0))
+        except json.JSONDecodeError:
+            return None
+    if not isinstance(parsed, dict):
+        return None
+    name = parsed.get("playlist_name") or parsed.get("name") or parsed.get("title")
+    if not isinstance(name, str):
+        return None
+    name = " ".join(name.strip().strip("\"'").split())
+    return name[:80] or None
+
+
+def generate_playlist_name(
+    tracks: list[Track],
+    *,
+    provider: str,
+    api_key: str,
+    model: str,
+    opener: Callable[..., Any] = urlopen,
+    temperature: float = 0.9,
+    theme: str | None = None,
+) -> str | None:
+    """Ask the LLM for a creative playlist name based on the selected tracks."""
+    track_lines = "\n".join(f"- {t.display()}" for t in tracks)
+    theme_line = f"Playlist theme: {theme}.\n" if theme else ""
+    prompt = (
+        "You are an expert music curator. Suggest one short, catchy, memorable name for a "
+        "Spotify playlist containing these songs:\n"
+        f"{track_lines}\n\n"
+        f"{theme_line}"
+        "Do not include a date or quotes in the name. Return strict JSON only: "
+        '{"playlist_name": "Playlist Name"}'
+    )
+    if provider == "gemini":
+        raw_text = call_gemini(
+            prompt, api_key=api_key, model=model, opener=opener, temperature=temperature
+        )
+    elif provider == "openai":
+        raw_text = call_openai(
+            prompt, api_key=api_key, model=model, opener=opener, temperature=temperature
+        )
+    elif provider == "opencode":
+        raw_text = call_opencode(
+            prompt, api_key=api_key, model=model, opener=opener, temperature=temperature
+        )
+    else:
+        raise RuntimeError(f"Unsupported LLM provider: {provider!r}")
+    return _parse_playlist_name(raw_text)
+
+
 def generate_unique_tracks(
     liked_tracks: list[Track],
     searcher: TrackSearcher,

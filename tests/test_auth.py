@@ -59,6 +59,23 @@ class ConfigAndAuthTest(unittest.TestCase):
                 )
                 self.assertEqual(cfg.resolve_provider("auto")[0], "opencode")
 
+    def test_auto_prefers_opencode_when_multiple_keys_exist(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env_file = Path(tmp) / ".env"
+            env_file.write_text(
+                'SPOTIFY_CLIENT_ID="cid123"\n'
+                "GEMINI_API_KEY=gem-key\n"
+                "OPENAI_API_KEY=oa-key\n"
+                "OPENCODE_API_KEY=oc_sk_test\n",
+                encoding="utf-8",
+            )
+            with patch.dict(os.environ, {}, clear=True):
+                cfg = AppConfig.from_env(env_path=env_file, token_path=Path(tmp) / "tok.json")
+                self.assertEqual(
+                    cfg.resolve_provider("auto"),
+                    ("opencode", "oc_sk_test", "deepseek-v4.1-flash"),
+                )
+
     def test_opencode_provider_requires_key(self):
         with tempfile.TemporaryDirectory() as tmp:
             env_file = Path(tmp) / ".env"

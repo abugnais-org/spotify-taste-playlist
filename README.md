@@ -40,7 +40,7 @@ Optional overrides:
 - `OPENAI_MODEL` (default: `gpt-6.2-sol`)
 - `OPENCODE_MODEL` (default: `deepseek-v4.1-flash`)
 
-The OpenCode provider calls OpenCode's Go inference endpoint (`https://opencode.ai/inference/go/openai/v1/chat/completions`) with an API key from [opencode.ai/console](https://opencode.ai/console). Use `--provider opencode` to select it (auto-detect prefers Gemini, then OpenAI, then OpenCode).
+The OpenCode provider calls OpenCode's Go inference endpoint (`https://opencode.ai/inference/go/openai/v1/chat/completions`) with an API key from [opencode.ai/console](https://opencode.ai/console). It is the default provider: auto-detection prefers OpenCode, then Gemini, then OpenAI. Use `--provider` to choose another explicitly.
 
 ### 3. Install (optional)
 You can run directly as a module or install the `spotify-taste` command:
@@ -61,6 +61,8 @@ Create a private playlist of 20 new songs matching your taste:
 ```bash
 spotify-taste
 ```
+
+By default the LLM suggests a playlist name based on the selected songs, and today's date is appended (e.g. `Late Night Soul (2026-12-28)`). Pass `--name "My Name"` to use an exact name without a date instead.
 
 Common flags:
 ```bash

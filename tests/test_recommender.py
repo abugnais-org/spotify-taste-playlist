@@ -11,6 +11,7 @@ from spotify_taste.recommender import (
     call_gemini,
     call_openai,
     call_opencode,
+    generate_playlist_name,
     generate_unique_tracks,
     parse_suggestions,
     request_suggestions,
@@ -281,6 +282,58 @@ class RecommenderTest(unittest.TestCase):
 
         call_gemini("hi", api_key="k", model="m", temperature=0.5, opener=fake_open)
         self.assertEqual(captured["payload"]["generationConfig"]["temperature"], 0.5)
+
+    def test_generate_playlist_name_asks_model_and_parses(self):
+        captured = {}
+
+        def fake_open(req, timeout=90):
+            captured["url"] = req.full_url
+            captured["payload"] = json.loads(req.data.decode("utf-8"))
+            return _FakeResponse(
+                {
+                    "choices": [
+                        {
+                            "message": {
+                                "content": '{"playlist_name": "Late Night Soul & Boom-Bap"}'
+                            }
+                        }
+                    ]
+                }
+            )
+
+        tracks = [
+            Track(id="1", uri="u:1", name="Ordinary Joe", artists=("Terry Callier",)),
+            Track(id="2", uri="u:2", name="The Light", artists=("Common",)),
+        ]
+        name = generate_playlist_name(
+            tracks,
+            provider="opencode",
+            api_key="oc-test-key",
+            model="deepseek-v4.1-flash",
+            opener=fake_open,
+        )
+
+        self.assertEqual(name, "Late Night Soul & Boom-Bap")
+        self.assertTrue(captured["url"].startswith("https://opencode.ai/inference/go/"))
+        prompt = captured["payload"]["messages"][-1]["content"]
+        self.assertIn("Terry Callier - Ordinary Joe", prompt)
+        self.assertIn("Common - The Light", prompt)
+        self.assertIn("Do not include a date", prompt)
+
+    def test_generate_playlist_name_returns_none_on_invalid_json(self):
+        def fake_open(req, timeout=90):
+            return _FakeResponse(
+                {"choices": [{"message": {"content": "not json at all"}}]}
+            )
+
+        name = generate_playlist_name(
+            [Track(id="1", uri="u:1", name="Song", artists=("Artist",))],
+            provider="opencode",
+            api_key="k",
+            model="deepseek-v4.1-flash",
+            opener=fake_open,
+        )
+        self.assertIsNone(name)
 
     def test_call_opencode_uses_go_endpoint_headers_and_model(self):
         captured = {}

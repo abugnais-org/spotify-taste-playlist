@@ -10,7 +10,7 @@ from .artifacts import RunRecorder, create_run_dir
 from .auth import clear_token, get_access_token
 from .config import AppConfig, DEFAULT_TOKEN_PATH, load_dotenv
 from .models import Track
-from .recommender import generate_unique_tracks
+from .recommender import generate_playlist_name, generate_unique_tracks
 from .spotify import SpotifyClient
 from .store import TasteStore
 
@@ -57,8 +57,8 @@ def build_parser() -> argparse.ArgumentParser:
         choices=("auto", "gemini", "openai", "opencode"),
         default="auto",
         help=(
-            "LLM provider to use (default: auto-detect from GEMINI_API_KEY / "
-            "OPENAI_API_KEY / OPENCODE_API_KEY)."
+            "LLM provider to use (default: auto-detect, preferring OPENCODE_API_KEY, "
+            "then GEMINI_API_KEY, then OPENAI_API_KEY)."
         ),
     )
     parser.add_argument(
@@ -69,7 +69,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--name",
         default=None,
-        help="Playlist name (default: 'Taste Discovery (YYYY-MM-DD)').",
+        help="Exact playlist name (default: AI-generated name with today's date appended).",
     )
     parser.add_argument(
         "--description",
@@ -377,7 +377,28 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(f"Artifacts: {recorder.run_dir}")
             return 0
 
-        playlist_name = args.name or f"Taste Discovery ({date.today().isoformat()})"
+        if args.name:
+            playlist_name = args.name
+        else:
+            name_base = None
+            try:
+                name_base = generate_playlist_name(
+                    tracks,
+                    provider=provider,
+                    api_key=api_key,
+                    model=model,
+                    temperature=args.temperature,
+                    theme=args.theme,
+                )
+            except RuntimeError as exc:
+                print(
+                    f"Warning: could not generate playlist name: {exc}",
+                    file=sys.stderr,
+                )
+            if name_base:
+                playlist_name = f"{name_base} ({date.today().isoformat()})"
+            else:
+                playlist_name = f"Taste Discovery ({date.today().isoformat()})"
         playlist_desc = (
             args.description
             or f"Generated from {len(liked_tracks)} liked songs using {provider} ({model})."

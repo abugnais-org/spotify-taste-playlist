@@ -102,12 +102,12 @@ class AppConfig:
         """Return (provider_name, api_key, model)."""
         choice = requested.lower()
         if choice == "auto":
+            if self.opencode_api_key:
+                return ("opencode", self.opencode_api_key, self.opencode_model)
             if self.gemini_api_key:
                 return ("gemini", self.gemini_api_key, self.gemini_model)
             if self.openai_api_key:
                 return ("openai", self.openai_api_key, self.openai_model)
-            if self.opencode_api_key:
-                return ("opencode", self.opencode_api_key, self.opencode_model)
             raise RuntimeError(
                 "No LLM API key configured. Set GEMINI_API_KEY, OPENAI_API_KEY, or "
                 "OPENCODE_API_KEY in your environment or .env file."

@@ -1,3 +1,4 @@
+from datetime import date
 import io
 import json
 import sqlite3
@@ -157,6 +158,50 @@ class CliTest(unittest.TestCase):
         mock_build.assert_called_once()
         self.assertIn("Created playlist: My Finds", stdout.getvalue())
         self.assertIn("https://open.spotify.com/playlist/pl1", stdout.getvalue())
+
+    def test_ai_generated_playlist_name_gets_date_suffix(self):
+        with patch.object(
+            cli, "generate_playlist_name", return_value="Late Night Soul"
+        ) as mock_name:
+            code, _, mock_build, _, _, _ = self._invoke_cli(["--count", "1"])
+
+        self.assertEqual(code, 0)
+        mock_name.assert_called_once()
+        expected = f"Late Night Soul ({date.today().isoformat()})"
+        self.assertEqual(mock_build.call_args.kwargs["name"], expected)
+
+    def test_explicit_playlist_name_skips_ai_name(self):
+        with patch.object(cli, "generate_playlist_name") as mock_name:
+            code, _, mock_build, _, _, _ = self._invoke_cli(
+                ["--count", "1", "--name", "My Finds"]
+            )
+
+        self.assertEqual(code, 0)
+        mock_name.assert_not_called()
+        self.assertEqual(mock_build.call_args.kwargs["name"], "My Finds")
+
+    def test_playlist_name_falls_back_when_ai_returns_none(self):
+        with patch.object(cli, "generate_playlist_name", return_value=None):
+            code, _, mock_build, _, _, _ = self._invoke_cli(["--count", "1"])
+
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            mock_build.call_args.kwargs["name"],
+            f"Taste Discovery ({date.today().isoformat()})",
+        )
+
+    def test_playlist_name_falls_back_when_ai_name_fails(self):
+        with patch.object(
+            cli, "generate_playlist_name", side_effect=RuntimeError("name API down")
+        ):
+            code, _, mock_build, _, stderr, _ = self._invoke_cli(["--count", "1"])
+
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            mock_build.call_args.kwargs["name"],
+            f"Taste Discovery ({date.today().isoformat()})",
+        )
+        self.assertIn("Warning:", stderr)
 
     def test_created_run_excludes_previously_generated_tracks(self):
         rec = Track(id="r1", uri="spotify:track:r1", name="New Song", artists=("New Art",))
