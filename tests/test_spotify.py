@@ -1,3 +1,4 @@
+import io
 import json
 import unittest
 from urllib.error import HTTPError
@@ -186,6 +187,27 @@ class SpotifyClientTest(unittest.TestCase):
         with self.assertRaises(RuntimeError) as ctx:
             client.get_all_liked_tracks()
         self.assertIn("invalid JSON", str(ctx.exception))
+
+    def test_long_rate_limit_raises_instead_of_sleeping(self):
+        sleeps: list[float] = []
+
+        def rate_limited_open(req, timeout=30):
+            raise HTTPError(
+                req.full_url,
+                429,
+                "Too Many Requests",
+                {"Retry-After": "35216"},
+                io.BytesIO(
+                    b'{"error":{"status":429,"message":"Too many requests","reason":"QUOTA_EXCEEDED"}}'
+                ),
+            )
+
+        client = SpotifyClient("tok", opener=rate_limited_open, sleep_fn=sleeps.append)
+        with self.assertRaises(RuntimeError) as ctx:
+            client.get_all_liked_tracks()
+        self.assertIn("retry after 35216s", str(ctx.exception))
+        self.assertIn("QUOTA_EXCEEDED", str(ctx.exception))
+        self.assertEqual(sleeps, [])
 
     def test_post_timeout_is_not_retried(self):
         attempts = 0

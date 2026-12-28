@@ -14,6 +14,7 @@ MAX_LIKED_PAGE_SIZE = 50
 MAX_SEARCH_LIMIT = 10  # Spotify Development Mode cap (Feb 2026)
 MAX_PLAYLIST_ADD_BATCH = 100
 MAX_RETRIES = 3
+MAX_RETRY_AFTER_SECONDS = 60.0
 
 
 class PlaylistAddError(RuntimeError):
@@ -194,6 +195,12 @@ class SpotifyClient:
                         retry_after = float(exc.headers.get("Retry-After", 1))
                     except (TypeError, ValueError):
                         retry_after = 1.0
+                    if retry_after > MAX_RETRY_AFTER_SECONDS:
+                        body = exc.read().decode("utf-8", errors="replace")
+                        raise RuntimeError(
+                            f"Spotify rate limit exceeded (429); retry after "
+                            f"{int(retry_after)}s: {body}"
+                        ) from exc
                     self._sleep(max(retry_after, 0.5))
                     continue
                 if exc.code >= 500 and method in ("GET", "HEAD") and attempt < MAX_RETRIES:
