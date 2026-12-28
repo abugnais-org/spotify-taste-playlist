@@ -61,6 +61,8 @@ def _post_form(url: str, data: dict[str, str], timeout: int = 30) -> dict[str, A
         raise RuntimeError(f"Spotify token request failed ({exc.code}): {body}") from exc
     except URLError as exc:
         raise RuntimeError(f"Network error contacting Spotify auth: {exc.reason}") from exc
+    except OSError as exc:
+        raise RuntimeError(f"Network error contacting Spotify auth: {exc}") from exc
 
 
 def _save_token(path: Path, token_data: dict[str, Any]) -> None:

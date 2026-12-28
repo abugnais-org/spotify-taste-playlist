@@ -116,11 +116,12 @@ class SpotifyClient:
                         f"Spotify Premium and your account is allowlisted in the Developer Dashboard. Details: {body}"
                     ) from exc
                 raise RuntimeError(f"Spotify API error ({exc.code}) for {method} {url}: {body}") from exc
-            except URLError as exc:
+            except OSError as exc:
                 if attempt < MAX_RETRIES:
                     self._sleep(0.5 * (attempt + 1))
                     continue
-                raise RuntimeError(f"Network error contacting Spotify API: {exc.reason}") from exc
+                detail = exc.reason if isinstance(exc, URLError) else str(exc)
+                raise RuntimeError(f"Network error contacting Spotify API: {detail}") from exc
 
         raise RuntimeError(f"Exceeded retry limit for {method} {url}")
 

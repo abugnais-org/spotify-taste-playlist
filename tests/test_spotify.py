@@ -108,6 +108,23 @@ class SpotifyClientTest(unittest.TestCase):
         self.assertEqual(len(requests[1][2]["uris"]), 100)
         self.assertEqual(len(requests[2][2]["uris"]), 5)
 
+    def test_timeout_retries_then_network_error(self):
+        attempts = 0
+        sleeps: list[float] = []
+
+        def timing_out_open(req, timeout=30):
+            nonlocal attempts
+            attempts += 1
+            raise TimeoutError("timed out")
+
+        client = SpotifyClient("tok", opener=timing_out_open, sleep_fn=sleeps.append)
+        with self.assertRaises(RuntimeError) as ctx:
+            client.get_all_liked_tracks()
+
+        self.assertIn("Network error contacting Spotify API: timed out", str(ctx.exception))
+        self.assertEqual(attempts, 4)
+        self.assertEqual(sleeps, [0.5, 1.0, 1.5])
+
     def test_rate_limit_retries_with_retry_after(self):
         attempts = 0
         sleeps: list[float] = []

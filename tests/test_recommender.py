@@ -176,6 +176,28 @@ class RecommenderTest(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertEqual(sleeps, [])
 
+    def test_post_json_timeout_becomes_network_error(self):
+        calls = []
+        sleeps = []
+
+        def timing_out_open(req, timeout=90):
+            calls.append(req)
+            raise TimeoutError("timed out")
+
+        with self.assertRaises(RuntimeError) as ctx:
+            _post_json(
+                "https://example.test",
+                {"x": 1},
+                {},
+                provider_label="Gemini",
+                opener=timing_out_open,
+                sleep_fn=sleeps.append,
+            )
+
+        self.assertIn("Network error contacting Gemini API: timed out", str(ctx.exception))
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(sleeps, [])
+
     def test_call_gemini_uses_header_key(self):
         captured: dict = {}
 

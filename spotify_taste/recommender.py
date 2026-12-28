@@ -154,6 +154,8 @@ def _post_json(
             raise RuntimeError(f"{provider_label} API error ({exc.code}): {body}") from exc
         except URLError as exc:
             raise RuntimeError(f"Network error contacting {provider_label} API: {exc.reason}") from exc
+        except OSError as exc:
+            raise RuntimeError(f"Network error contacting {provider_label} API: {exc}") from exc
     raise RuntimeError(f"{provider_label} API error: exceeded retry limit")  # pragma: no cover
 
 

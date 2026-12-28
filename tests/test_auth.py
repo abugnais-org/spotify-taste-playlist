@@ -8,6 +8,7 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
 
 from spotify_taste.auth import (
+    _post_form,
     build_authorization_url,
     clear_token,
     generate_pkce_pair,
@@ -62,6 +63,12 @@ class ConfigAndAuthTest(unittest.TestCase):
         self.assertEqual(query["state"], ["st123"])
         self.assertIn("user-library-read", query["scope"][0])
         self.assertIn("playlist-modify-private", query["scope"][0])
+
+    def test_post_form_timeout_becomes_network_error(self):
+        with patch("spotify_taste.auth.urlopen", side_effect=TimeoutError("timed out")):
+            with self.assertRaises(RuntimeError) as ctx:
+                _post_form("https://example.test/token", {"grant_type": "x"})
+        self.assertIn("Network error contacting Spotify auth: timed out", str(ctx.exception))
 
     def test_get_access_token_uses_cached_unexpired_token(self):
         with tempfile.TemporaryDirectory() as tmp:
