@@ -1,0 +1,129 @@
+import json
+import unittest
+
+from spotify_taste.models import Suggestion, Track
+from spotify_taste.recommender import (
+    call_gemini,
+    call_openai,
+    generate_unique_tracks,
+    parse_suggestions,
+    sample_tracks,
+)
+
+
+class _FakeResponse:
+    def __init__(self, payload: dict) -> None:
+        self._body = json.dumps(payload).encode("utf-8")
+
+    def read(self) -> bytes:
+        return self._body
+
+    def __enter__(self) -> "_FakeResponse":
+        return self
+
+    def __exit__(self, *args) -> None:
+        return None
+
+
+class _FakeSearcher:
+    def __init__(self, mapping: dict[tuple[str, str], Track]) -> None:
+        self.mapping = mapping
+
+    def search_track(self, title: str, artist: str, limit: int = 5) -> Track | None:
+        return self.mapping.get((title, artist))
+
+
+class RecommenderTest(unittest.TestCase):
+    def test_parse_suggestions_handles_code_fences_and_dedups(self):
+        raw = """```json
+        {"recommendations": [
+            {"title": "Song A", "artist": "Artist 1", "reason": "matching synth feel"},
+            {"title": "Song A (Remastered)", "artist": "Artist 1", "reason": "duplicate"},
+            {"title": "Song B", "artist": "Artist 2", "reason": "similar tempo"}
+        ]}
+        ```"""
+        parsed = parse_suggestions(raw)
+        self.assertEqual(len(parsed), 2)
+        self.assertEqual(parsed[0].title, "Song A")
+        self.assertEqual(parsed[1].title, "Song B")
+
+    def test_sample_tracks_spreads_across_library(self):
+        tracks = [Track(id=str(i), uri=f"u{i}", name=f"T{i}", artists=("A",)) for i in range(100)]
+        sampled = sample_tracks(tracks, 5)
+        self.assertEqual([t.id for t in sampled], ["0", "25", "50", "74", "99"])
+
+    def test_call_gemini_uses_header_key(self):
+        captured: dict = {}
+
+        def fake_open(req, timeout=90):
+            captured["url"] = req.full_url
+            captured["headers"] = {k.lower(): v for k, v in req.header_items()}
+            return _FakeResponse(
+                {"candidates": [{"content": {"parts": [{"text": '{"recommendations": []}'}]}}]}
+            )
+
+        out = call_gemini("hi", api_key="gem-key", model="gemini-3.5-flash", opener=fake_open)
+        self.assertEqual(out, '{"recommendations": []}')
+        self.assertNotIn("gem-key", captured["url"])
+        self.assertEqual(captured["headers"]["x-goog-api-key"], "gem-key")
+
+    def test_call_openai_uses_bearer_token(self):
+        captured: dict = {}
+
+        def fake_open(req, timeout=90):
+            captured["headers"] = {k.lower(): v for k, v in req.header_items()}
+            return _FakeResponse(
+                {"choices": [{"message": {"content": '{"recommendations": []}'}}]}
+            )
+
+        out = call_openai("hi", api_key="oa-key", model="gpt-6.2-sol", opener=fake_open)
+        self.assertEqual(out, '{"recommendations": []}')
+        self.assertEqual(captured["headers"]["authorization"], "Bearer oa-key")
+
+    def test_generate_unique_tracks_filters_liked_and_refills(self):
+        liked = [Track(id="liked1", uri="u:liked1", name="Already Liked", artists=("Artist X",))]
+        search_map = {
+            ("Already Liked (Remastered)", "Artist X"): Track(
+                id="liked_alt", uri="u:liked_alt", name="Already Liked (Remastered)", artists=("Artist X",)
+            ),
+            ("Fresh 1", "New A"): Track(id="n1", uri="u:n1", name="Fresh 1", artists=("New A",)),
+            ("Fresh 2", "New B"): Track(id="n2", uri="u:n2", name="Fresh 2", artists=("New B",)),
+            ("Fresh 3", "New C"): Track(id="n3", uri="u:n3", name="Fresh 3", artists=("New C",)),
+        }
+        rounds = [
+            [
+                Suggestion("Already Liked (Remastered)", "Artist X", "skip me"),
+                Suggestion("Not On Spotify", "Ghost", "missing"),
+                Suggestion("Fresh 1", "New A", "good vibe"),
+                Suggestion("Fresh 2", "New B", "great bass"),
+            ],
+            [
+                Suggestion("Fresh 1", "New A", "dup"),
+                Suggestion("Fresh 3", "New C", "nice drums"),
+            ],
+        ]
+        call_idx = 0
+
+        def fake_suggest(prompt, **kwargs):
+            nonlocal call_idx
+            res = rounds[call_idx]
+            call_idx += 1
+            return res
+
+        selected, reasons = generate_unique_tracks(
+            liked,
+            _FakeSearcher(search_map),
+            provider="gemini",
+            api_key="k",
+            model="m",
+            target_count=3,
+            suggest_fn=fake_suggest,
+        )
+        self.assertEqual([t.id for t in selected], ["n1", "n2", "n3"])
+        self.assertEqual(reasons["n1"], "good vibe")
+        self.assertEqual(reasons["n3"], "nice drums")
+        self.assertEqual(call_idx, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

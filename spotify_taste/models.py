@@ -1,0 +1,67 @@
+from dataclasses import dataclass
+import re
+
+_PAREN_NOISE_RE = re.compile(
+    r"\s*[\(\[][^\)\]]*(?:remaster(?:ed)?|feat\.?|ft\.?|version|edit|mix|mono|stereo|deluxe|bonus|live)[^\)\]]*[\)\]]",
+    re.IGNORECASE,
+)
+_DASH_NOISE_RE = re.compile(
+    r"\s*-\s*(?:remaster(?:ed)?(?:\s+\d{4})?|radio edit|single version|album version|mono|stereo|live).*$",
+    re.IGNORECASE,
+)
+_FEAT_INLINE_RE = re.compile(r"\s+(?:feat\.?|ft\.?)\s+.*$", re.IGNORECASE)
+_NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
+
+
+def normalize_text(value: str) -> str:
+    """Lowercase and strip punctuation/extra whitespace for fuzzy matching."""
+    return _NON_ALNUM_RE.sub(" ", value.lower()).strip()
+
+
+def normalize_title(title: str) -> str:
+    """Strip common edition/remaster/feat suffixes so duplicates match across releases."""
+    cleaned = _PAREN_NOISE_RE.sub("", title)
+    cleaned = _DASH_NOISE_RE.sub("", cleaned)
+    cleaned = _FEAT_INLINE_RE.sub("", cleaned)
+    return normalize_text(cleaned)
+
+
+@dataclass(frozen=True)
+class Track:
+    id: str
+    uri: str
+    name: str
+    artists: tuple[str, ...]
+    album: str = ""
+    url: str = ""
+
+    @property
+    def primary_artist(self) -> str:
+        return self.artists[0] if self.artists else ""
+
+    @property
+    def dedup_key(self) -> tuple[str, str]:
+        return (normalize_title(self.name), normalize_text(self.primary_artist))
+
+    def display(self) -> str:
+        artist_str = ", ".join(self.artists) if self.artists else "Unknown Artist"
+        return f"{artist_str} - {self.name}"
+
+
+@dataclass(frozen=True)
+class Suggestion:
+    title: str
+    artist: str
+    reason: str = ""
+
+    @property
+    def dedup_key(self) -> tuple[str, str]:
+        return (normalize_title(self.title), normalize_text(self.artist))
+
+
+@dataclass(frozen=True)
+class Playlist:
+    id: str
+    name: str
+    url: str
+    tracks: tuple[Track, ...]

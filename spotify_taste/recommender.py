@@ -1,0 +1,286 @@
+from collections import Counter
+import json
+import re
+from typing import Any, Callable, Protocol
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+
+from .models import Suggestion, Track
+
+GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
+OPENAI_CHAT_URL = "https://api.openai.com/v1/chat/completions"
+MAX_ROUNDS = 3
+OVERFETCH_BUFFER = 15
+MAX_SUGGESTIONS_PER_ROUND = 50
+_CODE_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
+
+
+class TrackSearcher(Protocol):
+    def search_track(self, title: str, artist: str, limit: int = 5) -> Track | None: ...
+
+
+def sample_tracks(tracks: list[Track], max_items: int) -> list[Track]:
+    """Return an evenly spaced sample across the library when it exceeds max_items."""
+    if max_items <= 0 or len(tracks) <= max_items:
+        return list(tracks)
+    step = (len(tracks) - 1) / max(max_items - 1, 1)
+    return [tracks[round(i * step)] for i in range(max_items)]
+
+
+def build_prompt(
+    liked_tracks: list[Track],
+    count: int,
+    *,
+    excluded_suggestions: list[Suggestion] | None = None,
+    max_liked_in_prompt: int = 250,
+) -> str:
+    artist_counts = Counter(t.primary_artist for t in liked_tracks if t.primary_artist)
+    top_artists = ", ".join(f"{name} ({n})" for name, n in artist_counts.most_common(25))
+    sampled = sample_tracks(liked_tracks, max_liked_in_prompt)
+    liked_lines = "\n".join(f"- {t.display()}" for t in sampled)
+
+    exclude_section = ""
+    if excluded_suggestions:
+        excluded_lines = "\n".join(f"- {s.artist} - {s.title}" for s in excluded_suggestions)
+        exclude_section = (
+            "\n\nAlso DO NOT suggest any of these already-considered tracks:\n"
+            f"{excluded_lines}"
+        )
+
+    return (
+        "You are an expert music curator. Analyze the user's Spotify Liked Songs below "
+        "and recommend REAL songs that exist on Spotify and closely match their taste "
+        "(mood, genre, era, production style, and vocal feel).\n\n"
+        f"Return EXACTLY {count} songs in strict JSON matching this schema:\n"
+        '{"recommendations": [{"title": "Song Title", "artist": "Primary Artist", "reason": "short 5-12 word reason"}]}\n\n'
+        "Rules:\n"
+        "- Do NOT recommend any song already listed in Liked Songs (even alternate editions or remasters).\n"
+        "- Favor discovering fresh songs and related artists over just repeating the same top hits.\n"
+        "- Use exact official song titles and primary artist names so Spotify search finds them.\n"
+        "- Return JSON only, with no markdown fences or extra prose.\n\n"
+        f"Top liked artists (from {len(liked_tracks)} total liked songs): {top_artists}\n\n"
+        f"Liked Songs sample ({len(sampled)} of {len(liked_tracks)}):\n"
+        f"{liked_lines}"
+        f"{exclude_section}"
+    )
+
+
+def parse_suggestions(raw_text: str) -> list[Suggestion]:
+    """Parse LLM JSON output into deduplicated Suggestion objects."""
+    cleaned = raw_text.strip()
+    cleaned = _CODE_FENCE_RE.sub("", cleaned).strip()
+    try:
+        parsed = json.loads(cleaned)
+    except json.JSONDecodeError as exc:
+        match = re.search(r"(\{.*\}|\[.*\])", cleaned, re.DOTALL)
+        if not match:
+            raise RuntimeError(f"LLM returned invalid JSON: {exc}") from exc
+        try:
+            parsed = json.loads(match.group(1))
+        except json.JSONDecodeError as inner_exc:
+            raise RuntimeError(f"LLM returned invalid JSON: {inner_exc}") from inner_exc
+
+    items: Any
+    if isinstance(parsed, list):
+        items = parsed
+    elif isinstance(parsed, dict):
+        items = parsed.get("recommendations") or parsed.get("songs") or parsed.get("tracks")
+    else:
+        items = None
+
+    if not isinstance(items, list):
+        raise RuntimeError("LLM JSON response did not contain a 'recommendations' list.")
+
+    suggestions: list[Suggestion] = []
+    seen: set[tuple[str, str]] = set()
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        title = str(item.get("title") or item.get("name") or "").strip()
+        artist = str(item.get("artist") or "").strip()
+        reason = str(item.get("reason") or "").strip()
+        if not title or not artist:
+            continue
+        suggestion = Suggestion(title=title, artist=artist, reason=reason)
+        if suggestion.dedup_key in seen:
+            continue
+        seen.add(suggestion.dedup_key)
+        suggestions.append(suggestion)
+    return suggestions
+
+
+def _post_json(
+    url: str,
+    payload: dict[str, Any],
+    headers: dict[str, str],
+    *,
+    provider_label: str,
+    opener: Callable[..., Any] = urlopen,
+    timeout: int = 90,
+) -> dict[str, Any]:
+    data = json.dumps(payload).encode("utf-8")
+    all_headers = {"Content-Type": "application/json", **headers}
+    req = Request(url, data=data, headers=all_headers, method="POST")
+    try:
+        with opener(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"{provider_label} API error ({exc.code}): {body}") from exc
+    except URLError as exc:
+        raise RuntimeError(f"Network error contacting {provider_label} API: {exc.reason}") from exc
+
+
+def call_gemini(
+    prompt: str,
+    *,
+    api_key: str,
+    model: str,
+    opener: Callable[..., Any] = urlopen,
+) -> str:
+    url = f"{GEMINI_API_BASE}/{model}:generateContent"
+    payload = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {
+            "temperature": 0.9,
+            "responseMimeType": "application/json",
+        },
+    }
+    response = _post_json(
+        url,
+        payload,
+        {"x-goog-api-key": api_key},
+        provider_label="Gemini",
+        opener=opener,
+    )
+    candidates = response.get("candidates") or []
+    if not candidates:
+        raise RuntimeError(f"Gemini returned no candidates: {response}")
+    parts = (candidates[0].get("content") or {}).get("parts") or []
+    text = "".join(str(p.get("text", "")) for p in parts if isinstance(p, dict)).strip()
+    if not text:
+        raise RuntimeError("Gemini returned an empty response.")
+    return text
+
+
+def call_openai(
+    prompt: str,
+    *,
+    api_key: str,
+    model: str,
+    opener: Callable[..., Any] = urlopen,
+) -> str:
+    payload = {
+        "model": model,
+        "temperature": 0.9,
+        "response_format": {"type": "json_object"},
+        "messages": [
+            {
+                "role": "system",
+                "content": "You are a music curator who responds with strict JSON only.",
+            },
+            {"role": "user", "content": prompt},
+        ],
+    }
+    response = _post_json(
+        OPENAI_CHAT_URL,
+        payload,
+        {"Authorization": f"Bearer {api_key}"},
+        provider_label="OpenAI",
+        opener=opener,
+    )
+    choices = response.get("choices") or []
+    if not choices:
+        raise RuntimeError(f"OpenAI returned no choices: {response}")
+    content = ((choices[0].get("message") or {}).get("content") or "").strip()
+    if not content:
+        raise RuntimeError("OpenAI returned an empty response.")
+    return content
+
+
+def request_suggestions(
+    prompt: str,
+    *,
+    provider: str,
+    api_key: str,
+    model: str,
+    opener: Callable[..., Any] = urlopen,
+) -> list[Suggestion]:
+    if provider == "gemini":
+        raw_text = call_gemini(prompt, api_key=api_key, model=model, opener=opener)
+    elif provider == "openai":
+        raw_text = call_openai(prompt, api_key=api_key, model=model, opener=opener)
+    else:
+        raise RuntimeError(f"Unsupported LLM provider: {provider!r}")
+    return parse_suggestions(raw_text)
+
+
+def generate_unique_tracks(
+    liked_tracks: list[Track],
+    searcher: TrackSearcher,
+    *,
+    provider: str,
+    api_key: str,
+    model: str,
+    target_count: int = 20,
+    max_liked_in_prompt: int = 250,
+    suggest_fn: Callable[..., list[Suggestion]] = request_suggestions,
+    on_status: Callable[[str], None] | None = None,
+) -> tuple[list[Track], dict[str, str]]:
+    """Ask the LLM for recommendations and resolve target_count tracks not in liked_tracks."""
+    liked_ids = {t.id for t in liked_tracks}
+    liked_keys = {t.dedup_key for t in liked_tracks}
+
+    selected: list[Track] = []
+    reasons: dict[str, str] = {}
+    selected_ids: set[str] = set()
+    selected_keys: set[tuple[str, str]] = set()
+    tried_suggestions: list[Suggestion] = []
+    tried_keys: set[tuple[str, str]] = set()
+
+    for round_num in range(1, MAX_ROUNDS + 1):
+        remaining = target_count - len(selected)
+        if remaining <= 0:
+            break
+        ask_count = min(remaining + OVERFETCH_BUFFER, MAX_SUGGESTIONS_PER_ROUND)
+        if on_status:
+            on_status(
+                f"Round {round_num}/{MAX_ROUNDS}: asking {provider} ({model}) for {ask_count} recommendations..."
+            )
+        prompt = build_prompt(
+            liked_tracks,
+            ask_count,
+            excluded_suggestions=tried_suggestions or None,
+            max_liked_in_prompt=max_liked_in_prompt,
+        )
+        suggestions = suggest_fn(prompt, provider=provider, api_key=api_key, model=model)
+
+        for suggestion in suggestions:
+            if len(selected) >= target_count:
+                break
+            if suggestion.dedup_key in liked_keys or suggestion.dedup_key in tried_keys:
+                continue
+            tried_keys.add(suggestion.dedup_key)
+            tried_suggestions.append(suggestion)
+
+            track = searcher.search_track(suggestion.title, suggestion.artist)
+            if track is None:
+                continue
+            if (
+                track.id in liked_ids
+                or track.dedup_key in liked_keys
+                or track.id in selected_ids
+                or track.dedup_key in selected_keys
+            ):
+                continue
+
+            selected.append(track)
+            selected_ids.add(track.id)
+            selected_keys.add(track.dedup_key)
+            if suggestion.reason:
+                reasons[track.id] = suggestion.reason
+
+        if on_status:
+            on_status(f"Matched {len(selected)}/{target_count} unique Spotify tracks so far.")
+
+    return selected, reasons

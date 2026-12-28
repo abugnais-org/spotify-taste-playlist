@@ -1,0 +1,129 @@
+import json
+import unittest
+from urllib.error import HTTPError
+from urllib.parse import parse_qs, urlparse
+
+from spotify_taste.models import Track
+from spotify_taste.spotify import SpotifyClient
+
+
+class _FakeResponse:
+    def __init__(self, payload: dict) -> None:
+        self._body = json.dumps(payload).encode("utf-8")
+
+    def read(self) -> bytes:
+        return self._body
+
+    def __enter__(self) -> "_FakeResponse":
+        return self
+
+    def __exit__(self, *args) -> None:
+        return None
+
+
+def _raw_track(track_id: str, name: str, artist: str) -> dict:
+    return {
+        "id": track_id,
+        "uri": f"spotify:track:{track_id}",
+        "name": name,
+        "artists": [{"name": artist}],
+        "album": {"name": "Album"},
+        "external_urls": {"spotify": f"https://open.spotify.com/track/{track_id}"},
+    }
+
+
+class SpotifyClientTest(unittest.TestCase):
+    def test_get_all_liked_tracks_paginates(self):
+        calls: list[str] = []
+
+        def fake_open(req, timeout=30):
+            calls.append(req.full_url)
+            if "offset=50" in req.full_url:
+                return _FakeResponse({"items": [{"track": _raw_track("2", "B", "Art2")}], "next": None})
+            return _FakeResponse(
+                {
+                    "items": [
+                        {"track": _raw_track("1", "A", "Art1")},
+                        {"track": {"id": "local", "uri": "local", "name": "L", "is_local": True}},
+                    ],
+                    "next": "https://api.spotify.com/v1/me/tracks?limit=50&offset=50",
+                }
+            )
+
+        client = SpotifyClient("tok", opener=fake_open)
+        tracks = client.get_all_liked_tracks()
+        self.assertEqual([t.id for t in tracks], ["1", "2"])
+        self.assertEqual(len(calls), 2)
+
+    def test_search_track_enforces_limit_cap_and_matches_artist(self):
+        seen_limits: list[int] = []
+
+        def fake_open(req, timeout=30):
+            query = parse_qs(urlparse(req.full_url).query)
+            seen_limits.append(int(query["limit"][0]))
+            return _FakeResponse(
+                {
+                    "tracks": {
+                        "items": [
+                            _raw_track("wrong", "Dreams", "Wrong Artist"),
+                            _raw_track("right", "Dreams (2004 Remaster)", "Fleetwood Mac"),
+                        ]
+                    }
+                }
+            )
+
+        client = SpotifyClient("tok", opener=fake_open)
+        found = client.search_track("Dreams", "Fleetwood Mac", limit=50)
+        self.assertIsNotNone(found)
+        assert found is not None
+        self.assertEqual(found.id, "right")
+        self.assertEqual(seen_limits, [10])
+
+    def test_build_playlist_uses_me_playlists_and_items_endpoint(self):
+        requests: list[tuple[str, str, dict]] = []
+
+        def fake_open(req, timeout=30):
+            body = json.loads(req.data.decode("utf-8")) if req.data else {}
+            requests.append((req.get_method(), req.full_url, body))
+            if req.full_url.endswith("/me/playlists"):
+                return _FakeResponse(
+                    {
+                        "id": "pl123",
+                        "external_urls": {"spotify": "https://open.spotify.com/playlist/pl123"},
+                    }
+                )
+            return _FakeResponse({"snapshot_id": "snap1"})
+
+        tracks = [
+            Track(id=f"t{i}", uri=f"spotify:track:t{i}", name=f"Song {i}", artists=("Artist",))
+            for i in range(105)
+        ]
+        client = SpotifyClient("tok", opener=fake_open)
+        playlist = client.build_playlist("My Taste", tracks, description="desc", public=False)
+
+        self.assertEqual(playlist.id, "pl123")
+        self.assertEqual(requests[0][0], "POST")
+        self.assertTrue(requests[0][1].endswith("/v1/me/playlists"))
+        self.assertEqual(requests[1][1].split("/v1")[1], "/playlists/pl123/items")
+        self.assertEqual(len(requests[1][2]["uris"]), 100)
+        self.assertEqual(len(requests[2][2]["uris"]), 5)
+
+    def test_rate_limit_retries_with_retry_after(self):
+        attempts = 0
+        sleeps: list[float] = []
+
+        def fake_open(req, timeout=30):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise HTTPError(req.full_url, 429, "Too Many Requests", {"Retry-After": "2"}, None)
+            return _FakeResponse({"items": [], "next": None})
+
+        client = SpotifyClient("tok", opener=fake_open, sleep_fn=sleeps.append)
+        self.assertEqual(client.get_all_liked_tracks(), [])
+        self.assertEqual(attempts, 2)
+        self.assertEqual(sleeps, [2.0])
+
+
+if __name__ == "__main__":
+    unittest.main()

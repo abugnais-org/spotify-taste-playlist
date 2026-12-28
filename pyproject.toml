@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "spotify-taste-playlist"
+version = "0.1.0"
+description = "CLI app that reads your Spotify Liked Songs, uses Gemini or ChatGPT to recommend matching tracks, and creates a new playlist."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+spotify-taste = "spotify_taste.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["spotify_taste*"]
