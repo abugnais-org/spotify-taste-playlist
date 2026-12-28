@@ -51,7 +51,7 @@ Common flags:
 - Spotify OAuth uses PKCE; the token is cached at `~/.config/spotify-taste-playlist/token.json`.
 - One LLM request returns recommendations plus a playlist name and one-sentence description. The date is appended to the name; `--name` / `--description` override.
 - Suggestions are resolved on Spotify, preferring album versions over live recordings, and deduplicated against Liked Songs and previously generated playlists (remaster/edition suffixes ignored).
-- Song sampling is recency-weighted; the prompt shows a random sample of 25 liked artists and a sample of Liked Songs.
+- Song sampling is recency-weighted; the prompt shows a random sample of 25 liked artists with song counts, and the sampled Liked Songs grouped by artist.
 - Your Liked Songs, run history, and search cache live in SQLite at `~/.config/spotify-taste-playlist/app.db`. Dry runs never exclude tracks.
 - Run artifacts (exact prompts, suggestions, metadata) are saved privately under `~/.config/spotify-taste-playlist/runs/` (dirs `0700`, files `0600`).
 - `--update` and `--import-playlist` require the `playlist-read-private` scope; if your cached token predates it, run `--logout` once to re-authorize.

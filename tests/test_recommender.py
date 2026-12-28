@@ -425,7 +425,7 @@ class RecommenderTest(unittest.TestCase):
         self.assertEqual(len(set(first)), 10)
         self.assertTrue(all(a.startswith("Artist ") for a in first))
 
-    def test_build_prompt_samples_artists_without_counts_or_ranking(self):
+    def test_build_prompt_samples_artists_with_counts_and_groups_songs(self):
         tracks = [
             Track(id="1", uri="u1", name="Liked 1", artists=("Queen",)),
             Track(id="2", uri="u2", name="Liked 2", artists=("Queen",)),
@@ -434,7 +434,9 @@ class RecommenderTest(unittest.TestCase):
         prompt = build_prompt(tracks, 3, rng=random.Random(1))
         self.assertIn("Liked artists sample (2 of 2 artists", prompt)
         self.assertNotIn("Top liked artists", prompt)
-        self.assertNotIn("Queen (2)", prompt)
+        self.assertIn("Queen (2)", prompt)
+        self.assertIn("- Queen (2): Liked 1; Liked 2", prompt)
+        self.assertIn("- Fairuz (1): Liked 3", prompt)
 
     def test_build_prompt_requests_balanced_known_and_new_artists(self):
         prompt = build_prompt(

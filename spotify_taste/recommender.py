@@ -164,8 +164,12 @@ def build_prompt(
             f"- Tempo: aim for songs at or below roughly {bpm_max} BPM "
             "(use your best tempo estimate).\n"
         )
-    all_artists = sorted({t.primary_artist for t in liked_tracks if t.primary_artist})
+    artist_counts = Counter(t.primary_artist for t in liked_tracks if t.primary_artist)
+    all_artists = sorted(artist_counts)
     sampled_artists = sample_artists(liked_tracks, 25, rng=rng)
+    sampled_artist_line = ", ".join(
+        f"{name} ({artist_counts[name]})" for name in sampled_artists
+    )
     sampled = sample_tracks(
         liked_tracks,
         max_liked_in_prompt,
@@ -173,7 +177,16 @@ def build_prompt(
         half_life_days=half_life_days,
         max_per_artist=max_per_artist,
     )
-    liked_lines = "\n".join(f"- {t.display()}" for t in sampled)
+    grouped: dict[str, list[str]] = {}
+    for track in sampled:
+        artist = track.primary_artist or "Unknown Artist"
+        grouped.setdefault(artist, [])
+        if track.name not in grouped[artist]:
+            grouped[artist].append(track.name)
+    liked_lines = "\n".join(
+        f"- {artist} ({len(titles)}): {'; '.join(titles)}"
+        for artist, titles in grouped.items()
+    )
 
     vibe_section = (
         f"Vibe for this run: {vibe}. Adjust song choices to fit this vibe "
@@ -213,7 +226,7 @@ def build_prompt(
         "- Use exact official song titles and primary artist names so Spotify search finds them.\n"
         "- Return JSON only, with no markdown fences or extra prose.\n\n"
         f"{vibe_section}{avoid_section}"
-        f"Liked artists sample ({len(sampled_artists)} of {len(all_artists)} artists from {len(liked_tracks)} liked songs): {', '.join(sampled_artists)}\n\n"
+        f"Liked artists sample ({len(sampled_artists)} of {len(all_artists)} artists from {len(liked_tracks)} liked songs): {sampled_artist_line}\n\n"
         f"Liked Songs sample ({len(sampled)} of {len(liked_tracks)}):\n"
         f"{liked_lines}"
         f"{exclude_section}"
