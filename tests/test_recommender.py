@@ -1,8 +1,11 @@
+import io
 import json
 import unittest
+from urllib.error import HTTPError
 
 from spotify_taste.models import Suggestion, Track
 from spotify_taste.recommender import (
+    _post_json,
     call_gemini,
     call_openai,
     generate_unique_tracks,
@@ -53,6 +56,54 @@ class RecommenderTest(unittest.TestCase):
         self.assertEqual(len(sampled), 5)
         self.assertEqual(len({t.id for t in sampled}), 5)
         self.assertTrue(all(t in tracks for t in sampled))
+
+    def test_post_json_retries_503_then_succeeds(self):
+        calls = []
+        sleeps = []
+
+        def flaky_open(req, timeout=90):
+            calls.append(req)
+            if len(calls) <= 2:
+                raise HTTPError(
+                    req.full_url, 503, "Unavailable", None, io.BytesIO(b'{"error": "busy"}')
+                )
+            return _FakeResponse({"ok": True})
+
+        result = _post_json(
+            "https://example.test",
+            {"x": 1},
+            {},
+            provider_label="Gemini",
+            opener=flaky_open,
+            sleep_fn=sleeps.append,
+        )
+
+        self.assertEqual(result, {"ok": True})
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(sleeps, [1.0, 2.0])
+
+    def test_post_json_does_not_retry_400(self):
+        calls = []
+        sleeps = []
+
+        def failing_open(req, timeout=90):
+            calls.append(req)
+            raise HTTPError(
+                req.full_url, 400, "Bad Request", None, io.BytesIO(b'{"error": "bad"}')
+            )
+
+        with self.assertRaises(RuntimeError):
+            _post_json(
+                "https://example.test",
+                {"x": 1},
+                {},
+                provider_label="Gemini",
+                opener=failing_open,
+                sleep_fn=sleeps.append,
+            )
+
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(sleeps, [])
 
     def test_call_gemini_uses_header_key(self):
         captured: dict = {}

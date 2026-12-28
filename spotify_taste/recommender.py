@@ -2,6 +2,7 @@ from collections import Counter
 import json
 import random
 import re
+import time
 from typing import Any, Callable, Protocol
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -13,6 +14,8 @@ OPENAI_CHAT_URL = "https://api.openai.com/v1/chat/completions"
 MAX_ROUNDS = 3
 OVERFETCH_BUFFER = 15
 MAX_SUGGESTIONS_PER_ROUND = 50
+LLM_RETRY_STATUSES = (429, 503)
+LLM_RETRY_DELAYS = (1.0, 2.0, 4.0)
 _CODE_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
 
 
@@ -117,18 +120,24 @@ def _post_json(
     provider_label: str,
     opener: Callable[..., Any] = urlopen,
     timeout: int = 90,
+    sleep_fn: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
     data = json.dumps(payload).encode("utf-8")
     all_headers = {"Content-Type": "application/json", **headers}
-    req = Request(url, data=data, headers=all_headers, method="POST")
-    try:
-        with opener(req, timeout=timeout) as resp:
-            return json.loads(resp.read().decode("utf-8"))
-    except HTTPError as exc:
-        body = exc.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"{provider_label} API error ({exc.code}): {body}") from exc
-    except URLError as exc:
-        raise RuntimeError(f"Network error contacting {provider_label} API: {exc.reason}") from exc
+    for attempt in range(len(LLM_RETRY_DELAYS) + 1):
+        req = Request(url, data=data, headers=all_headers, method="POST")
+        try:
+            with opener(req, timeout=timeout) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except HTTPError as exc:
+            body = exc.read().decode("utf-8", errors="replace")
+            if exc.code in LLM_RETRY_STATUSES and attempt < len(LLM_RETRY_DELAYS):
+                sleep_fn(LLM_RETRY_DELAYS[attempt])
+                continue
+            raise RuntimeError(f"{provider_label} API error ({exc.code}): {body}") from exc
+        except URLError as exc:
+            raise RuntimeError(f"Network error contacting {provider_label} API: {exc.reason}") from exc
+    raise RuntimeError(f"{provider_label} API error: exceeded retry limit")  # pragma: no cover
 
 
 def call_gemini(
