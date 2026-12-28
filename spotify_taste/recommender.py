@@ -21,6 +21,7 @@ _OPENCODE_SESSION_ID = uuid.uuid4().hex
 MAX_ROUNDS = 3
 OVERFETCH_BUFFER = 30
 MAX_SUGGESTIONS_PER_ROUND = 50
+ARTIST_SAMPLE_SIZE = 25
 LLM_RETRY_STATUSES = (429, 503)
 LLM_RETRY_DELAYS = (1.0, 2.0, 4.0)
 _CODE_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
@@ -133,6 +134,7 @@ def build_prompt(
     exclude_genres: Sequence[str] | None = None,
     prefer_genres: Sequence[str] | None = None,
     sampled_tracks: list[Track] | None = None,
+    artist_sample_override: Sequence[str] | None = None,
 ) -> str:
     prompt_new_count = int(count * new_artist_ratio + 0.5)
     prompt_known_count = count - prompt_new_count
@@ -165,7 +167,10 @@ def build_prompt(
             max_per_artist=max_per_artist,
         )
         artist_source = liked_tracks
-    sampled_artists = sample_artists(artist_source, 25, rng=rng)
+    if artist_sample_override is not None:
+        sampled_artists = [name for name in artist_sample_override if name]
+    else:
+        sampled_artists = sample_artists(artist_source, ARTIST_SAMPLE_SIZE, rng=rng)
     grouped: dict[str, list[str]] = {}
     for track in sampled:
         artist = track.primary_artist or "Unknown Artist"
@@ -533,13 +538,16 @@ def build_refine_prompt(
     liked_tracks: list[Track],
     *,
     limit: int,
+    artist_limit: int = ARTIST_SAMPLE_SIZE,
     vibe: str | None = None,
     prefer_genres: Sequence[str] | None = None,
     exclude_genres: Sequence[str] | None = None,
 ) -> str:
+    artist_names = sorted({t.primary_artist for t in liked_tracks if t.primary_artist})
     sections = [
-        "You are an expert music curator. From the user's Liked Songs library below, "
-        f"select up to {limit} songs that best fit the requested vibe and genre preferences.",
+        "You are an expert music curator. From the user's Liked Songs and Liked Artists "
+        f"lists below, select up to {limit} songs and up to {artist_limit} artists that "
+        "best fit the requested vibe and genre preferences.",
         "",
     ]
     if vibe:
@@ -551,19 +559,25 @@ def build_refine_prompt(
     sections += [
         "Rules:",
         "- Choose only from the numbered songs below and return their numbers in keep_ids.",
-        "- Favor songs that match the vibe and prioritized genres; skip excluded genres.",
+        "- Choose only from the numbered artists below and return their numbers in keep_artists.",
+        "- Favor songs and artists that match the vibe and prioritized genres; skip excluded genres.",
         "- Prefer a balanced selection across artists and eras.",
-        '- Return strict JSON only, e.g. {"keep_ids": [1, 12, 27]}.',
+        '- Return strict JSON only, e.g. {"keep_ids": [1, 12, 27], '
+        '"keep_artists": [2, 5, 9]}.',
         "",
         "LIKED SONGS:",
     ]
     sections += [
         f"{index}. {track.display()}" for index, track in enumerate(liked_tracks, start=1)
     ]
+    sections += ["", "LIKED ARTISTS:"]
+    sections += [
+        f"{index}. {artist}" for index, artist in enumerate(artist_names, start=1)
+    ]
     return "\n".join(sections)
 
 
-def parse_keep_ids(raw_text: str, max_id: int) -> list[int]:
+def _parse_llm_json(raw_text: str) -> dict[str, Any]:
     cleaned = raw_text.strip()
     cleaned = _CODE_FENCE_RE.sub("", cleaned).strip()
     try:
@@ -576,11 +590,15 @@ def parse_keep_ids(raw_text: str, max_id: int) -> list[int]:
             parsed = json.loads(match.group(0))
         except json.JSONDecodeError as inner_exc:
             raise RuntimeError(f"LLM returned invalid JSON: {inner_exc}") from inner_exc
-    if not isinstance(parsed, dict) or not isinstance(parsed.get("keep_ids"), list):
-        raise RuntimeError("LLM JSON response did not contain a 'keep_ids' list.")
+    if not isinstance(parsed, dict):
+        raise RuntimeError("LLM returned an unexpected JSON payload.")
+    return parsed
+
+
+def _parse_id_list(items: list[Any], max_id: int) -> list[int]:
     ids: list[int] = []
     seen: set[int] = set()
-    for item in parsed["keep_ids"]:
+    for item in items:
         if isinstance(item, bool):
             continue
         try:
@@ -593,10 +611,34 @@ def parse_keep_ids(raw_text: str, max_id: int) -> list[int]:
     return ids
 
 
+def parse_keep_ids(raw_text: str, max_id: int) -> list[int]:
+    parsed = _parse_llm_json(raw_text)
+    if not isinstance(parsed.get("keep_ids"), list):
+        raise RuntimeError("LLM JSON response did not contain a 'keep_ids' list.")
+    return _parse_id_list(parsed["keep_ids"], max_id)
+
+
+def parse_refine_selection(
+    raw_text: str, *, max_id: int, max_artist_id: int
+) -> tuple[list[int], list[int]]:
+    parsed = _parse_llm_json(raw_text)
+    if not isinstance(parsed.get("keep_ids"), list):
+        raise RuntimeError("LLM JSON response did not contain a 'keep_ids' list.")
+    keep_ids = _parse_id_list(parsed["keep_ids"], max_id)
+    raw_artists = parsed.get("keep_artists")
+    keep_artists = (
+        _parse_id_list(raw_artists, max_artist_id)
+        if isinstance(raw_artists, list)
+        else []
+    )
+    return keep_ids, keep_artists
+
+
 def select_liked_tracks(
     liked_tracks: list[Track],
     *,
     limit: int,
+    artist_limit: int = ARTIST_SAMPLE_SIZE,
     provider: str,
     api_key: str,
     model: str,
@@ -605,10 +647,12 @@ def select_liked_tracks(
     exclude_genres: Sequence[str] | None = None,
     opener: Callable[..., Any] = urlopen,
     temperature: float = 0.9,
-) -> list[Track]:
+) -> tuple[list[Track], list[str]]:
+    artist_names = sorted({t.primary_artist for t in liked_tracks if t.primary_artist})
     prompt = build_refine_prompt(
         liked_tracks,
         limit=limit,
+        artist_limit=artist_limit,
         vibe=vibe,
         prefer_genres=prefer_genres,
         exclude_genres=exclude_genres,
@@ -621,8 +665,14 @@ def select_liked_tracks(
         opener=opener,
         temperature=temperature,
     )
-    keep_ids = parse_keep_ids(raw_text, len(liked_tracks))
-    return [liked_tracks[index - 1] for index in keep_ids][:limit]
+    keep_ids, keep_artist_ids = parse_refine_selection(
+        raw_text,
+        max_id=len(liked_tracks),
+        max_artist_id=len(artist_names),
+    )
+    selected_tracks = [liked_tracks[index - 1] for index in keep_ids][:limit]
+    selected_artists = [artist_names[index - 1] for index in keep_artist_ids][:artist_limit]
+    return selected_tracks, selected_artists
 
 
 def request_suggestions(
@@ -676,6 +726,7 @@ def generate_unique_tracks(
     exclude_genres: Sequence[str] | None = None,
     prefer_genres: Sequence[str] | None = None,
     sample_override: list[Track] | None = None,
+    artist_sample_override: Sequence[str] | None = None,
 ) -> tuple[list[Track], dict[str, str], str | None, str | None]:
     """Ask the LLM for recommendations and resolve target_count tracks not in liked_tracks.
 
@@ -728,6 +779,7 @@ def generate_unique_tracks(
             exclude_genres=exclude_genres,
             prefer_genres=prefer_genres,
             sampled_tracks=sample_override,
+            artist_sample_override=artist_sample_override,
         )
         response = suggest_fn(
             prompt, provider=provider, api_key=api_key, model=model, temperature=temperature

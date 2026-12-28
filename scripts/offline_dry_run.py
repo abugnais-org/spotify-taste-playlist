@@ -162,23 +162,28 @@ def main(argv: list[str] | None = None) -> int:
                 prefer_genres=args.prefer_genre,
                 exclude_genres=args.exclude_genre,
                 limit=pool_limit,
+                artist_limit=cli.ARTIST_SAMPLE_SIZE,
                 provider=provider,
                 model=model,
                 temperature=args.temperature,
             )
             by_id = {track.id: track for track in liked_tracks}
             try:
-                curated_ids = store.get_sample_cache(cache_key) or []
+                cached = store.get_sample_cache(cache_key) or ([], [])
             except (OSError, sqlite3.Error):
-                curated_ids = []
+                cached = ([], [])
+            curated_ids, curated_artists = cached
             curated = [
                 by_id[track_id] for track_id in curated_ids if track_id in by_id
             ][:pool_limit]
             if not curated:
-                curated = result[:pool_limit]
+                curated = result[0][:pool_limit]
             print(f"\nRefined Liked Songs list ({len(curated)} curated):")
             for idx, track in enumerate(curated, start=1):
                 print(f"{idx:2d}. {track.display()}")
+            print(f"\nRefined Liked Artists list ({len(curated_artists)}):")
+            for idx, artist in enumerate(curated_artists, start=1):
+                print(f"{idx:2d}. {artist}")
         return result
 
     with (

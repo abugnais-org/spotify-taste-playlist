@@ -14,7 +14,12 @@ from .artifacts import RunRecorder, create_run_dir
 from .auth import clear_token, get_access_token
 from .config import AppConfig, load_dotenv, resolve_token_path
 from .models import Playlist, Track
-from .recommender import generate_unique_tracks, sample_tracks, select_liked_tracks
+from .recommender import (
+    ARTIST_SAMPLE_SIZE,
+    generate_unique_tracks,
+    sample_tracks,
+    select_liked_tracks,
+)
 from .spotify import PlaylistAddError, SpotifyClient, extract_playlist_id
 from .store import TasteStore
 
@@ -29,6 +34,7 @@ def _refine_cache_key(
     prefer_genres: Sequence[str] | None,
     exclude_genres: Sequence[str] | None,
     limit: int,
+    artist_limit: int,
     provider: str,
     model: str,
     temperature: float,
@@ -39,6 +45,7 @@ def _refine_cache_key(
         "prefer_genres": sorted(prefer_genres or []),
         "exclude_genres": sorted(exclude_genres or []),
         "limit": limit,
+        "artist_limit": artist_limit,
         "provider": provider,
         "model": model,
         "temperature": temperature,
@@ -46,6 +53,35 @@ def _refine_cache_key(
     return hashlib.sha256(
         json.dumps(payload, sort_keys=True).encode("utf-8")
     ).hexdigest()
+
+
+def _complete_artist_sample(
+    liked_tracks: list[Track],
+    artist_names: Sequence[str],
+    curated_tracks: Sequence[Track],
+    *,
+    limit: int,
+    rng: random.Random | None,
+) -> list[str]:
+    valid_artists = {t.primary_artist for t in liked_tracks if t.primary_artist}
+    chosen: list[str] = []
+    for name in artist_names:
+        if name in valid_artists and name not in chosen:
+            chosen.append(name)
+    if len(chosen) < limit:
+        curated_artists = sorted(
+            {t.primary_artist for t in curated_tracks if t.primary_artist}
+        )
+        remaining = [name for name in curated_artists if name not in chosen]
+        if rng is not None:
+            rng.shuffle(remaining)
+        chosen.extend(remaining[: limit - len(chosen)])
+    if len(chosen) < limit:
+        remaining = sorted(name for name in valid_artists if name not in chosen)
+        if rng is not None:
+            rng.shuffle(remaining)
+        chosen.extend(remaining[: limit - len(chosen)])
+    return chosen[:limit]
 
 
 def _refined_prompt_sample(
@@ -56,32 +92,40 @@ def _refined_prompt_sample(
     api_key: str,
     model: str,
     args,
-) -> list[Track] | None:
+) -> tuple[list[Track], list[str]] | None:
     pool_limit = max(1, int(args.max_liked_in_prompt * REFINE_CURATED_RATIO))
+    artist_limit = ARTIST_SAMPLE_SIZE
     cache_key = _refine_cache_key(
         liked_tracks,
         vibe=args.vibe,
         prefer_genres=args.prefer_genre,
         exclude_genres=args.exclude_genre,
         limit=pool_limit,
+        artist_limit=artist_limit,
         provider=provider,
         model=model,
         temperature=args.temperature,
     )
     by_id = {track.id: track for track in liked_tracks}
-    cached_ids: list[str] | None = None
+    cached = None
     try:
-        cached_ids = store.get_sample_cache(cache_key)
+        cached = store.get_sample_cache(cache_key)
     except (OSError, sqlite3.Error):
-        cached_ids = None
+        cached = None
     curated: list[Track] = []
-    if cached_ids is not None:
-        curated = [by_id[track_id] for track_id in cached_ids if track_id in by_id][:pool_limit]
+    artist_names: list[str] = []
+    if cached is not None:
+        cached_ids, cached_artists = cached
+        curated = [
+            by_id[track_id] for track_id in cached_ids if track_id in by_id
+        ][:pool_limit]
+        artist_names = list(cached_artists)
     if not curated:
         try:
-            curated = select_liked_tracks(
+            curated, artist_names = select_liked_tracks(
                 liked_tracks,
                 limit=pool_limit,
+                artist_limit=artist_limit,
                 provider=provider,
                 api_key=api_key,
                 model=model,
@@ -103,24 +147,40 @@ def _refined_prompt_sample(
                 file=sys.stderr,
             )
             return None
+        artist_names = _complete_artist_sample(
+            liked_tracks,
+            artist_names,
+            curated,
+            limit=artist_limit,
+            rng=random.Random(args.seed) if args.seed is not None else None,
+        )
         try:
-            store.put_sample_cache(cache_key, [track.id for track in curated])
+            store.put_sample_cache(
+                cache_key, [track.id for track in curated], artist_names
+            )
         except (OSError, sqlite3.Error):
             pass
+    else:
+        artist_names = _complete_artist_sample(
+            liked_tracks,
+            artist_names,
+            curated,
+            limit=artist_limit,
+            rng=random.Random(args.seed) if args.seed is not None else None,
+        )
     curated_ids = {track.id for track in curated}
     fill_count = args.max_liked_in_prompt - len(curated)
     fill: list[Track] = []
     if fill_count > 0:
         remaining = [track for track in liked_tracks if track.id not in curated_ids]
-        rng = random.Random(args.seed) if args.seed is not None else None
         fill = sample_tracks(
             remaining,
             fill_count,
-            rng=rng,
+            rng=random.Random(args.seed) if args.seed is not None else None,
             half_life_days=args.half_life_days,
             max_per_artist=args.max_per_artist,
         )
-    return curated + fill
+    return curated + fill, artist_names
 
 
 class _CachedSearcher:
@@ -660,6 +720,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"Loaded {len(liked_tracks)} liked songs.")
 
         sample_override: list[Track] | None = None
+        artist_sample_override: list[str] | None = None
         refine_enabled = (
             not args.no_refine_sample
             and args.max_liked_in_prompt > 0
@@ -667,7 +728,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             and bool(args.vibe or args.prefer_genre or args.exclude_genre)
         )
         if refine_enabled:
-            sample_override = _refined_prompt_sample(
+            refined = _refined_prompt_sample(
                 liked_tracks,
                 store=store,
                 provider=provider,
@@ -675,10 +736,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                 model=model,
                 args=args,
             )
-            if sample_override is not None:
+            if refined is not None:
+                sample_override, artist_sample_override = refined
                 print(
-                    f"Refined Liked Songs sample: {len(sample_override)} songs selected "
-                    "using vibe/genre pre-filter."
+                    f"Refined Liked Songs sample: {len(sample_override)} songs and "
+                    f"{len(artist_sample_override)} artists selected using "
+                    "vibe/genre pre-filter."
                 )
 
         def record_round(event: dict) -> None:
@@ -726,6 +789,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             exclude_genres=args.exclude_genre,
             prefer_genres=args.prefer_genre,
             sample_override=sample_override,
+            artist_sample_override=artist_sample_override,
             bpm_min=args.bpm_min,
             bpm_max=args.bpm_max,
         )

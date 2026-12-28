@@ -327,7 +327,9 @@ class CliTest(unittest.TestCase):
             patch.object(
                 cli, "generate_unique_tracks", return_value=([rec], {}, None, None)
             ) as mock_gen,
-            patch.object(cli, "select_liked_tracks", return_value=[liked[7]]) as mock_select,
+            patch.object(
+                cli, "select_liked_tracks", return_value=([liked[7]], ["Artist 7"])
+            ) as mock_select,
             patch("sys.stdout", new=io.StringIO()),
             patch("sys.stderr", new=io.StringIO()),
         ):
@@ -339,6 +341,10 @@ class CliTest(unittest.TestCase):
         self.assertEqual(len(override), 5)
         self.assertEqual(override[0].id, "l7")
         self.assertEqual(len({t.id for t in override}), 5)
+        artists = mock_gen.call_args.kwargs["artist_sample_override"]
+        self.assertEqual(len(artists), 10)
+        self.assertEqual(artists[0], "Artist 7")
+        self.assertEqual(set(artists), {f"Artist {i}" for i in range(10)})
 
         with (
             patch.object(cli.AppConfig, "from_env", return_value=fake_cfg),
@@ -357,6 +363,8 @@ class CliTest(unittest.TestCase):
         mock_select2.assert_not_called()
         override2 = mock_gen2.call_args.kwargs["sample_override"]
         self.assertEqual([t.id for t in override2], [t.id for t in override])
+        artists2 = mock_gen2.call_args.kwargs["artist_sample_override"]
+        self.assertEqual(artists2, artists)
 
     def test_vibe_sample_refinement_falls_back_on_error(self):
         liked = [
@@ -393,6 +401,7 @@ class CliTest(unittest.TestCase):
 
         self.assertEqual(code, 0)
         self.assertIsNone(mock_gen.call_args.kwargs["sample_override"])
+        self.assertIsNone(mock_gen.call_args.kwargs["artist_sample_override"])
         self.assertIn("Warning: could not refine Liked Songs sample", stderr.getvalue())
 
     def test_no_refine_sample_skips_prefilter(self):
@@ -429,6 +438,7 @@ class CliTest(unittest.TestCase):
         self.assertEqual(code, 0)
         mock_select.assert_not_called()
         self.assertIsNone(mock_gen.call_args.kwargs["sample_override"])
+        self.assertIsNone(mock_gen.call_args.kwargs["artist_sample_override"])
 
     def test_ai_description_used_by_default(self):
         code, _, mock_build, _, _, _ = self._invoke_cli(

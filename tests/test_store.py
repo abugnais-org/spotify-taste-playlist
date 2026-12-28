@@ -89,12 +89,41 @@ class TasteStoreTest(unittest.TestCase):
         version = conn.execute("PRAGMA user_version").fetchone()[0]
         conn.close()
         self.assertTrue({"explicit", "release_year", "duration_ms"} <= columns)
-        self.assertEqual(version, 5)
+        self.assertEqual(version, 6)
 
     def test_sample_cache_round_trip_and_miss(self):
         self.assertIsNone(self.store.get_sample_cache("missing"))
-        self.store.put_sample_cache("key1", ["t1", "t2"])
-        self.assertEqual(self.store.get_sample_cache("key1"), ["t1", "t2"])
+        self.store.put_sample_cache("key1", ["t1", "t2"], ["Artist 1", "Artist 2"])
+        self.assertEqual(
+            self.store.get_sample_cache("key1"),
+            (["t1", "t2"], ["Artist 1", "Artist 2"]),
+        )
+
+    def test_old_sample_cache_without_artists_is_cleared_on_migration(self):
+        path = Path(self._tmp.name) / "old-sample.db"
+        conn = sqlite3.connect(path)
+        conn.executescript(
+            """
+            CREATE TABLE sample_cache (
+                cache_key TEXT PRIMARY KEY,
+                track_ids_json TEXT,
+                created_at TEXT
+            );
+            INSERT INTO sample_cache VALUES ('key1', '["t1"]', '2026-01-01');
+            PRAGMA user_version = 5;
+            """
+        )
+        conn.close()
+
+        store = TasteStore(path)
+
+        self.assertIsNone(store.get_sample_cache("key1"))
+        conn = sqlite3.connect(path)
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(sample_cache)")}
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        conn.close()
+        self.assertIn("artists_json", columns)
+        self.assertEqual(version, 6)
 
     def test_liked_tracks_cache_round_trip_and_replaces(self):
         first = Track(
@@ -187,7 +216,7 @@ class TasteStoreTest(unittest.TestCase):
         cache_count = conn.execute("SELECT COUNT(*) FROM search_cache").fetchone()[0]
         conn.close()
         self.assertEqual(row, (normalize_title("夜に駆ける"), normalize_text("YOASOBI")))
-        self.assertEqual(version, 5)
+        self.assertEqual(version, 6)
         self.assertEqual(cache_count, 0)
 
     def test_config_db_path_env_override_expands_user(self):

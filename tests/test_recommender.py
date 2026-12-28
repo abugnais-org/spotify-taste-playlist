@@ -15,6 +15,7 @@ from spotify_taste.recommender import (
     generate_unique_tracks,
     parse_keep_ids,
     parse_recommendations,
+    parse_refine_selection,
     parse_suggestions,
     request_suggestions,
     sample_artists,
@@ -411,14 +412,33 @@ class RecommenderTest(unittest.TestCase):
         self.assertIn("PRIORITIZE GENRES: rock", prompt)
         self.assertIn("EXCLUDE GENRES: rap", prompt)
         self.assertIn("up to 5 songs", prompt)
+        self.assertIn("up to 25 artists", prompt)
+        self.assertIn("keep_artists", prompt)
         self.assertIn("1. Artist One - First Song", prompt)
         self.assertIn("2. Artist Two - Second Song", prompt)
+        self.assertIn("LIKED ARTISTS:\n1. Artist One\n2. Artist Two", prompt)
 
     def test_parse_keep_ids_filters_invalid_and_dedups(self):
         raw = '```json\n{"keep_ids": [2, "3", 2, 99, "x", -1]}\n```'
         self.assertEqual(parse_keep_ids(raw, 3), [2, 3])
         with self.assertRaises(RuntimeError):
             parse_keep_ids("not json", 3)
+
+    def test_parse_refine_selection_reads_tracks_and_artists(self):
+        raw = (
+            '```json\n{"keep_ids": [2, "3", 2, 99, "x"], '
+            '"keep_artists": [3, "1", 3, 0, 50]}\n```'
+        )
+        self.assertEqual(
+            parse_refine_selection(raw, max_id=4, max_artist_id=3),
+            ([2, 3], [3, 1]),
+        )
+        self.assertEqual(
+            parse_refine_selection(
+                '{"keep_ids": [1]}', max_id=2, max_artist_id=2
+            ),
+            ([1], []),
+        )
 
     def test_select_liked_tracks_uses_llm_ids_and_limit(self):
         liked = [
@@ -431,12 +451,24 @@ class RecommenderTest(unittest.TestCase):
         def fake_open(req, timeout=90):
             captured["payload"] = json.loads(req.data.decode("utf-8"))
             return _FakeResponse(
-                {"choices": [{"message": {"content": '{"keep_ids": [3, 1, 2]}'}}]}
+                {
+                    "choices": [
+                        {
+                            "message": {
+                                "content": (
+                                    '{"keep_ids": [3, 1, 2], '
+                                    '"keep_artists": [2, 1, 3]}'
+                                )
+                            }
+                        }
+                    ]
+                }
             )
 
-        selected = select_liked_tracks(
+        selected, artists = select_liked_tracks(
             liked,
             limit=2,
+            artist_limit=2,
             provider="opencode",
             api_key="k",
             model="deepseek-v4.1-flash",
@@ -444,20 +476,34 @@ class RecommenderTest(unittest.TestCase):
             opener=fake_open,
         )
         self.assertEqual([t.id for t in selected], ["3", "1"])
+        self.assertEqual(artists, ["A2", "A1"])
         prompt = captured["payload"]["messages"][-1]["content"]
         self.assertIn("VIBE: running", prompt)
         self.assertIn("3. A3 - Three", prompt)
+        self.assertIn("LIKED ARTISTS:\n1. A1\n2. A2\n3. A3", prompt)
 
     def test_build_prompt_uses_sampled_tracks_override(self):
         liked = [
             Track(id="1", uri="u1", name="Curated Song", artists=("Curated Artist",)),
             Track(id="2", uri="u2", name="Other Song", artists=("Other Artist",)),
         ]
-        prompt = build_prompt(
-            liked, 3, sampled_tracks=[liked[0]]
-        )
+        prompt = build_prompt(liked, 3, sampled_tracks=[liked[0]])
         self.assertIn("- Curated Artist (1): Curated Song", prompt)
         self.assertNotIn("Other Song", prompt)
+
+    def test_build_prompt_uses_artist_sample_override(self):
+        liked = [
+            Track(id="1", uri="u1", name="One", artists=("Artist A",)),
+            Track(id="2", uri="u2", name="Two", artists=("Artist B",)),
+        ]
+        prompt = build_prompt(
+            liked,
+            3,
+            sampled_tracks=liked,
+            artist_sample_override=["Artist B"],
+        )
+        artists_section = prompt.split("LIKED ARTISTS SAMPLE:\n", 1)[1].split("\n\n", 1)[0]
+        self.assertEqual(artists_section, "- Artist B (1)")
 
     def test_build_prompt_includes_preferred_genres_rule(self):
         prompt = build_prompt(

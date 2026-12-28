@@ -99,12 +99,17 @@ class OfflineDryRunScriptTest(unittest.TestCase):
 
         def fake_generate(liked_tracks, searcher, **kwargs):
             seen["override"] = kwargs["sample_override"]
+            seen["artists"] = kwargs["artist_sample_override"]
             return [rec], {}, "Offline Mix", "Offline description"
 
         with (
             patch.object(cli.AppConfig, "from_env", return_value=self._fake_config()),
             patch.object(cli, "get_access_token", return_value="tok"),
-            patch.object(cli, "select_liked_tracks", return_value=[liked[4]]) as mock_refine,
+            patch.object(
+                cli,
+                "select_liked_tracks",
+                return_value=([liked[4]], ["Artist 4"]),
+            ) as mock_refine,
             patch.object(cli, "generate_unique_tracks", side_effect=fake_generate),
             patch("sys.stdout", new=io.StringIO()) as stdout,
             patch("sys.stderr", new=io.StringIO()) as stderr,
@@ -122,9 +127,12 @@ class OfflineDryRunScriptTest(unittest.TestCase):
         override = seen["override"]
         self.assertEqual(len(override), 3)
         self.assertEqual(override[0].id, "l4")
+        self.assertEqual(seen["artists"][0], "Artist 4")
         out = stdout.getvalue()
         self.assertIn("Refined Liked Songs list (1 curated):", out)
         self.assertIn("1. Artist 4 - Liked 4", out)
+        self.assertIn("Refined Liked Artists list (5):", out)
+        self.assertIn("1. Artist 4", out)
         self.assertIn("Selected 1 tracks:", out)
         self.assertIn("1. New Art - New Song", out)
 
