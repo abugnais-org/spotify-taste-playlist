@@ -63,6 +63,29 @@ def build_parser() -> argparse.ArgumentParser:
         help="Max liked songs included in the LLM prompt sample (default: 250; dedup always checks all).",
     )
     parser.add_argument(
+        "--seed",
+        type=int,
+        default=None,
+        help="Seed for reproducible liked-song sampling (default: random each run).",
+    )
+    parser.add_argument(
+        "--temperature",
+        type=float,
+        default=0.9,
+        help="LLM temperature between 0 and 2 (default: 0.9).",
+    )
+    parser.add_argument(
+        "--theme",
+        default=None,
+        help="Optional theme/vibe to steer recommendations toward.",
+    )
+    parser.add_argument(
+        "--avoid",
+        action="append",
+        default=None,
+        help="Artist to avoid recommending (repeatable).",
+    )
+    parser.add_argument(
         "--no-browser",
         action="store_true",
         help="Do not automatically open the browser during Spotify authorization.",
@@ -91,6 +114,10 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.count < 1:
         print("Error: --count must be at least 1.", file=sys.stderr)
+        return 1
+
+    if not 0 <= args.temperature <= 2:
+        print("Error: --temperature must be between 0 and 2.", file=sys.stderr)
         return 1
 
     try:
@@ -122,6 +149,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             target_count=args.count,
             max_liked_in_prompt=args.max_liked_in_prompt,
             on_status=print,
+            seed=args.seed,
+            temperature=args.temperature,
+            theme=args.theme,
+            avoid_artists=args.avoid,
         )
 
         if not tracks:

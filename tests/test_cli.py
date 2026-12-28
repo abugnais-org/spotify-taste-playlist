@@ -14,6 +14,12 @@ class CliTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("--count", stderr.getvalue())
 
+    def test_temperature_out_of_range_returns_error(self):
+        with patch("sys.stderr", new=io.StringIO()) as stderr:
+            code = cli.main(["--temperature", "3"])
+        self.assertEqual(code, 1)
+        self.assertIn("--temperature", stderr.getvalue())
+
     def test_dry_run_skips_playlist_creation(self):
         fake_cfg = AppConfig(
             spotify_client_id="cid",
