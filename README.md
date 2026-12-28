@@ -49,7 +49,7 @@ Common flags:
 ## How it works
 
 - Spotify OAuth uses PKCE; the token is cached at `~/.config/spotify-taste-playlist/token.json`.
-- One LLM request returns recommendations plus a playlist name and one-sentence description. The date is appended to the name; `--name` / `--description` override.
+- One LLM request returns recommendations plus a playlist name and one-sentence description. Known-artist and new-artist picks are requested in separate arrays, with at most one song per primary artist. The date is appended to the name; `--name` / `--description` override.
 - Suggestions are resolved on Spotify, preferring album versions over live recordings, and deduplicated against Liked Songs and previously generated playlists (remaster/edition suffixes ignored).
 - Song sampling is recency-weighted; the prompt shows a random sample of 25 liked artists with song counts, and the sampled Liked Songs grouped by artist.
 - Your Liked Songs, run history, and search cache live in SQLite at `~/.config/spotify-taste-playlist/app.db`. Dry runs never exclude tracks.

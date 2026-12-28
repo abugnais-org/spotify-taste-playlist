@@ -201,22 +201,31 @@ def build_prompt(
     sections += [
         "CONSTRAINTS:",
         f"1. Exact count: Return exactly {count} unique songs, numbered 1 to {count}.",
-        "2. No duplicates: Do not recommend any song (or alternate cover/edition/remaster) listed in LIKED SONGS.",
+        "2. No duplicates: Do not recommend any song already in the user's Liked Songs "
+        "— including alternate editions/remasters and Liked Songs not shown in the sample below.",
         "3. Artist cap: Maximum 1 song per primary artist.",
-        f"4. Artist mix: Exactly {prompt_known_count} songs by artists found in LIKED ARTISTS, "
-        f"and {prompt_new_count} songs by NEW artists not in LIKED ARTISTS.",
+        f"4. Artist mix: Put exactly {prompt_known_count} songs by artists found in LIKED ARTISTS "
+        "in known_artist_recommendations, and exactly "
+        f"{prompt_new_count} songs by NEW artists not in LIKED ARTISTS in new_artist_recommendations.",
         "5. Accuracy: Use exact official Spotify track titles and primary artist names.",
         "",
         "OUTPUT FORMAT (valid JSON only, no markdown fences):",
         "{",
         '  "playlist_name": "Short catchy name (no dates)",',
         '  "playlist_description": "One sentence capturing the mood/sound (no dates)",',
-        '  "recommendations": [',
+        '  "known_artist_recommendations": [',
         "    {",
         '      "id": 1,',
         '      "title": "Exact Track Title",',
         '      "artist": "Primary Artist",',
-        '      "is_new_artist": true,',
+        '      "reason": "5-12 word reason linking to vibe and taste"',
+        "    }",
+        "  ],",
+        '  "new_artist_recommendations": [',
+        "    {",
+        '      "id": 1,',
+        '      "title": "Exact Track Title",',
+        '      "artist": "Primary Artist",',
         '      "reason": "5-12 word reason linking to vibe and taste"',
         "    }",
         "  ]",
@@ -225,7 +234,11 @@ def build_prompt(
         "LIKED ARTISTS SAMPLE:",
     ]
     sections += [f"- {name} ({artist_counts[name]})" for name in sampled_artists]
-    sections += ["", "LIKED SONGS (DO NOT RECOMMEND):", liked_lines]
+    sections += [
+        "",
+        "LIKED SONGS SAMPLE (DO NOT RECOMMEND ANY LIKED SONG):",
+        liked_lines,
+    ]
     if excluded_suggestions:
         excluded_lines = "\n".join(
             f"- {s.artist} - {s.title}" for s in excluded_suggestions
@@ -261,7 +274,19 @@ def parse_recommendations(
     if isinstance(parsed, list):
         items = parsed
     elif isinstance(parsed, dict):
-        items = parsed.get("recommendations") or parsed.get("songs") or parsed.get("tracks")
+        split_keys = ("known_artist_recommendations", "new_artist_recommendations")
+        if "recommendations" in parsed:
+            items = parsed.get("recommendations")
+        elif any(key in parsed for key in split_keys):
+            items = []
+            for key in split_keys:
+                part = parsed.get(key) or []
+                if not isinstance(part, list):
+                    items = None
+                    break
+                items.extend(part)
+        else:
+            items = parsed.get("songs") or parsed.get("tracks")
         raw_name = parsed.get("playlist_name")
         if isinstance(raw_name, str):
             cleaned_name = " ".join(raw_name.strip().strip("\"'").split())

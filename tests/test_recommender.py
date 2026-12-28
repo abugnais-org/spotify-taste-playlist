@@ -222,8 +222,9 @@ class RecommenderTest(unittest.TestCase):
         liked = [Track(id="1", uri="u1", name="Liked Song", artists=("Queen",))]
         prompt = build_prompt(liked, 3)
         self.assertIn(
-            "4. Artist mix: Exactly 1 songs by artists found in LIKED ARTISTS, "
-            "and 2 songs by NEW artists not in LIKED ARTISTS.",
+            "4. Artist mix: Put exactly 1 songs by artists found in LIKED ARTISTS "
+            "in known_artist_recommendations, and exactly 2 songs by NEW artists "
+            "not in LIKED ARTISTS in new_artist_recommendations.",
             prompt,
         )
         self.assertNotIn("encouraged", prompt)
@@ -346,6 +347,22 @@ class RecommenderTest(unittest.TestCase):
             call_openai("hi", api_key="k", model="m", opener=fake_open)
         self.assertIn("OpenAI returned no choices", str(ctx.exception))
 
+    def test_parse_recommendations_merges_known_and_new_artist_arrays(self):
+        raw = (
+            '{"playlist_name": "Mix", "playlist_description": "Desc.", '
+            '"known_artist_recommendations": ['
+            '{"id": 1, "title": "Known Song", "artist": "Known Artist", "reason": "a"}], '
+            '"new_artist_recommendations": ['
+            '{"id": 1, "title": "New Song", "artist": "New Artist", "reason": "b"}]}'
+        )
+        suggestions, name, description = parse_recommendations(raw)
+        self.assertEqual(name, "Mix")
+        self.assertEqual(description, "Desc.")
+        self.assertEqual(
+            [(s.title, s.artist) for s in suggestions],
+            [("Known Song", "Known Artist"), ("New Song", "New Artist")],
+        )
+
     def test_parse_recommendations_name_and_description_optional(self):
         suggestions, name, description = parse_recommendations(
             '{"recommendations": [{"title": "T", "artist": "A"}]}'
@@ -363,8 +380,17 @@ class RecommenderTest(unittest.TestCase):
             '"playlist_description": "One sentence capturing the mood/sound (no dates)"',
             prompt,
         )
-        self.assertIn('"is_new_artist": true', prompt)
+        self.assertIn('"known_artist_recommendations": [', prompt)
+        self.assertIn('"new_artist_recommendations": [', prompt)
+        self.assertNotIn("is_new_artist", prompt)
         self.assertIn("OUTPUT FORMAT (valid JSON only, no markdown fences):", prompt)
+        self.assertIn(
+            "including alternate editions/remasters and Liked Songs not shown in the sample below",
+            prompt,
+        )
+        self.assertIn(
+            "LIKED SONGS SAMPLE (DO NOT RECOMMEND ANY LIKED SONG):", prompt
+        )
 
     def test_build_prompt_includes_preferred_genres_rule(self):
         prompt = build_prompt(
@@ -431,7 +457,7 @@ class RecommenderTest(unittest.TestCase):
         ]
         prompt = build_prompt(tracks, 3, rng=random.Random(1))
         self.assertIn("LIKED ARTISTS SAMPLE:", prompt)
-        self.assertIn("LIKED SONGS (DO NOT RECOMMEND):", prompt)
+        self.assertIn("LIKED SONGS SAMPLE (DO NOT RECOMMEND ANY LIKED SONG):", prompt)
         self.assertIn("- Queen (2)", prompt)
         self.assertIn("- Queen (2): Liked 1; Liked 2", prompt)
         self.assertIn("- Fairuz (1): Liked 3", prompt)
@@ -441,8 +467,9 @@ class RecommenderTest(unittest.TestCase):
             [Track(id="1", uri="u1", name="Song", artists=("Artist",))], 20
         )
         self.assertIn(
-            "4. Artist mix: Exactly 10 songs by artists found in LIKED ARTISTS, "
-            "and 10 songs by NEW artists not in LIKED ARTISTS.",
+            "4. Artist mix: Put exactly 10 songs by artists found in LIKED ARTISTS "
+            "in known_artist_recommendations, and exactly 10 songs by NEW artists "
+            "not in LIKED ARTISTS in new_artist_recommendations.",
             prompt,
         )
 
@@ -463,8 +490,9 @@ class RecommenderTest(unittest.TestCase):
             new_artist_ratio=0.7,
         )
         self.assertIn(
-            "4. Artist mix: Exactly 6 songs by artists found in LIKED ARTISTS, "
-            "and 14 songs by NEW artists not in LIKED ARTISTS.",
+            "4. Artist mix: Put exactly 6 songs by artists found in LIKED ARTISTS "
+            "in known_artist_recommendations, and exactly 14 songs by NEW artists "
+            "not in LIKED ARTISTS in new_artist_recommendations.",
             prompt,
         )
 
