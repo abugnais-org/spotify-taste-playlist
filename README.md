@@ -65,6 +65,7 @@ spotify-taste --count 20 --provider gemini --name "Late Night Finds"
 spotify-taste --provider openai --model gpt-6.2-sol --public
 spotify-taste --max-liked-in-prompt 300
 spotify-taste --seed 42 --theme "rainy Sunday soul" --avoid "Bad Artist" --temperature 0.7
+spotify-taste --half-life-days 180 --max-per-artist 3   # stronger recency bias, tighter artist cap
 spotify-taste --allow-repeats   # include tracks from earlier generated playlists
 spotify-taste --no-browser   # print auth URL instead of opening browser
 spotify-taste --logout       # remove cached token (~/.config/spotify-taste-playlist/token.json)
@@ -76,8 +77,9 @@ spotify-taste --logout       # remove cached token (~/.config/spotify-taste-play
 - Positive Spotify search resolutions are cached in the same database, so repeated suggestions don't re-hit `GET /v1/search`.
 - LLM calls retry HTTP 429/503 responses with 1s/2s/4s backoff.
 - `--seed` makes the liked-song sampling reproducible (the LLM's own output still varies), `--temperature` (0–2, default 0.9) controls randomness, `--theme` steers the prompt, and repeatable `--avoid ARTIST` both steers the prompt and hard-filters that artist.
+- The prompt sample is recency-weighted by when each song was liked (default 365-day half-life; `--half-life-days 0` disables recency weighting) and softly capped per primary artist (`--max-per-artist`, default `0` = auto: at least 3, otherwise 2% of the sample). A fill pass guarantees the sample still reaches `--max-liked-in-prompt`.
 
-Planned later phases (not yet implemented): recency-weighted/stratified sampling (Phase 2), and per-run artifacts, CI, and scheduling notes (Phase 3). See `docs/superpowers/specs/2026-12-28-phased-core-history-design.md`.
+Planned later phase (not yet implemented): per-run artifacts, CI, and scheduling notes (Phase 3). See `docs/superpowers/specs/2026-12-28-phased-core-history-design.md` and `docs/superpowers/specs/2026-12-28-phase2-smarter-sampling-design.md`.
 
 ## Run tests
 ```bash
