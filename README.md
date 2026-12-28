@@ -62,7 +62,7 @@ Create a private playlist of 20 new songs matching your taste:
 spotify-taste
 ```
 
-By default the LLM suggests a playlist name based on the selected songs, and today's date is appended (e.g. `Late Night Soul (2026-12-28)`). Pass `--name "My Name"` to use an exact name without a date instead.
+By default the LLM suggests a playlist name based on the selected songs, and today's date is appended (e.g. `Late Night Soul (2026-12-28)`). Pass `--name "My Name"` to use an exact name without a date instead. Dry runs also generate and print the proposed name (as `Playlist name: ...`) without creating a playlist.
 
 Common flags:
 ```bash
@@ -81,7 +81,7 @@ spotify-taste --logout       # remove cached token (~/.config/spotify-taste-play
 
 - Runs are recorded in a local SQLite database (`SPOTIFY_DB_PATH`, default above). Tracks from playlists that were actually created are excluded from future runs; use `--allow-repeats` to include them again. Dry runs are recorded but never exclude tracks.
 - Positive Spotify search resolutions are cached in the same database, so repeated suggestions don't re-hit `GET /v1/search`.
-- LLM calls retry HTTP 429/503 responses with 1s/2s/4s backoff.
+- LLM calls retry HTTP 429/503 responses with 1s/2s/4s backoff. Each round asks for the missing tracks plus an overfetch buffer of 30 (capped at 50 per round), so filtering duplicates rarely leaves the list short.
 - `--seed` makes the liked-song sampling reproducible (the LLM's own output still varies), `--temperature` (0–2, default 0.9) controls randomness, `--theme` steers the prompt, and repeatable `--avoid ARTIST` both steers the prompt and hard-filters that artist.
 - The prompt sample is recency-weighted by when each song was liked (default 365-day half-life; `--half-life-days 0` disables recency weighting) and softly capped per primary artist (`--max-per-artist`, default `0` = auto: at least 3, otherwise 2% of the sample). A fill pass guarantees the sample still reaches `--max-liked-in-prompt`.
 
@@ -91,7 +91,7 @@ Every run saves its exact inputs and outcomes under `~/.config/spotify-taste-pla
 
 - `prompts/round-N.txt` — the exact prompt sent to the LLM for each round.
 - `suggestions.json` — every suggestion per round with its outcome (`selected`, `liked`, `history`, `already_tried`, `avoided`, `not_on_spotify`, `excluded_after_resolution`, `over_target`).
-- `metadata.json` — flags, provider/model, liked count, and created playlist id/name/url (or `dry_run`).
+- `metadata.json` — flags, provider/model, liked count, `planned_playlist_name`, and created playlist id/name/url (or `dry_run`).
 
 Artifacts contain your Liked Songs titles/artists but never API keys or tokens.
 

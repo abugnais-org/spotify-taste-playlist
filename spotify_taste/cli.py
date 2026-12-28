@@ -165,6 +165,7 @@ def _run_metadata(
     model: str,
     liked_count: int,
     playlist=None,
+    planned_playlist_name: str | None = None,
 ) -> dict:
     return {
         "provider": provider,
@@ -180,10 +181,34 @@ def _run_metadata(
         "dry_run": args.dry_run,
         "allow_repeats": args.allow_repeats,
         "liked_count": liked_count,
+        "planned_playlist_name": planned_playlist_name,
         "playlist_id": playlist.id if playlist is not None else None,
         "playlist_name": playlist.name if playlist is not None else None,
         "playlist_url": playlist.url if playlist is not None else None,
     }
+
+
+def _resolve_playlist_name(args, tracks, *, provider: str, api_key: str, model: str) -> str:
+    if args.name:
+        return args.name
+    name_base = None
+    try:
+        name_base = generate_playlist_name(
+            tracks,
+            provider=provider,
+            api_key=api_key,
+            model=model,
+            temperature=args.temperature,
+            theme=args.theme,
+        )
+    except RuntimeError as exc:
+        print(
+            f"Warning: could not generate playlist name: {exc}",
+            file=sys.stderr,
+        )
+    if name_base:
+        return f"{name_base} ({date.today().isoformat()})"
+    return f"Taste Discovery ({date.today().isoformat()})"
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -320,7 +345,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             print("Error: could not find any matching new tracks on Spotify.", file=sys.stderr)
             return 1
 
-        def write_metadata(playlist=None) -> bool:
+        def write_metadata(playlist=None, *, planned_playlist_name=None) -> bool:
             if recorder is None:
                 return True
             try:
@@ -331,6 +356,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                         model=model,
                         liked_count=len(liked_tracks),
                         playlist=playlist,
+                        planned_playlist_name=planned_playlist_name,
                     )
                 )
             except OSError as exc:
@@ -353,6 +379,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             suffix = f"  ({reason})" if reason else ""
             print(f"{idx:2d}. {track.display()}{suffix}")
 
+        playlist_name = _resolve_playlist_name(
+            args, tracks, provider=provider, api_key=api_key, model=model
+        )
+
         if args.dry_run:
             try:
                 store.record_run(
@@ -370,35 +400,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                     file=sys.stderr,
                 )
                 return 1
-            print("\nDry run enabled — no playlist was created.")
-            if not write_metadata():
+            print(f"\nPlaylist name: {playlist_name}")
+            print("Dry run enabled — no playlist was created.")
+            if not write_metadata(planned_playlist_name=playlist_name):
                 return 1
             if recorder is not None:
                 print(f"Artifacts: {recorder.run_dir}")
             return 0
 
-        if args.name:
-            playlist_name = args.name
-        else:
-            name_base = None
-            try:
-                name_base = generate_playlist_name(
-                    tracks,
-                    provider=provider,
-                    api_key=api_key,
-                    model=model,
-                    temperature=args.temperature,
-                    theme=args.theme,
-                )
-            except RuntimeError as exc:
-                print(
-                    f"Warning: could not generate playlist name: {exc}",
-                    file=sys.stderr,
-                )
-            if name_base:
-                playlist_name = f"{name_base} ({date.today().isoformat()})"
-            else:
-                playlist_name = f"Taste Discovery ({date.today().isoformat()})"
         playlist_desc = (
             args.description
             or f"Generated from {len(liked_tracks)} liked songs using {provider} ({model})."
@@ -432,7 +441,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 1
         print(f"\nCreated playlist: {playlist.name}")
         print(f"URL: {playlist.url}")
-        if not write_metadata(playlist):
+        if not write_metadata(playlist, planned_playlist_name=playlist_name):
             return 1
         if recorder is not None:
             print(f"Artifacts: {recorder.run_dir}")

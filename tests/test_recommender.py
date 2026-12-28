@@ -583,6 +583,27 @@ class RecommenderTest(unittest.TestCase):
         )
         self.assertEqual([t.id for t in selected], ["good1"])
 
+    def test_generate_unique_tracks_asks_larger_overfetch_batch(self):
+        liked = [Track(id="l1", uri="u:l1", name="Liked Song", artists=("Liked Artist",))]
+        prompts = []
+
+        def empty_suggest(prompt, **kwargs):
+            prompts.append(prompt)
+            return []
+
+        generate_unique_tracks(
+            liked,
+            _FakeSearcher({}),
+            provider="opencode",
+            api_key="k",
+            model="m",
+            target_count=20,
+            suggest_fn=empty_suggest,
+        )
+
+        self.assertEqual(len(prompts), 3)
+        self.assertTrue(all("Return EXACTLY 50 songs" in p for p in prompts))
+
     def test_generate_unique_tracks_emits_round_outcomes(self):
         liked = [Track(id="l1", uri="u:l1", name="Liked Song", artists=("Liked Artist",))]
         search_map = {

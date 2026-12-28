@@ -5,7 +5,7 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from spotify_taste import cli
 from spotify_taste.config import AppConfig
@@ -32,8 +32,10 @@ class CliTest(unittest.TestCase):
             db_path=db_path or self.db_path,
         )
 
-    def _invoke_cli(self, argv, db_path: Path | None = None):
+    def _invoke_cli(self, argv, db_path: Path | None = None, name_mock: MagicMock | None = None):
         fake_cfg = self._fake_config(db_path)
+        if name_mock is None:
+            name_mock = MagicMock(return_value="Test Playlist")
         liked = [Track(id="l1", uri="spotify:track:l1", name="Liked", artists=("Art",))]
         rec = Track(id="r1", uri="spotify:track:r1", name="New Song", artists=("New Art",))
         created = Playlist(
@@ -68,6 +70,7 @@ class CliTest(unittest.TestCase):
             patch.object(cli, "get_access_token", return_value="tok") as mock_token,
             patch.object(cli.SpotifyClient, "get_all_liked_tracks", return_value=liked),
             patch.object(cli, "generate_unique_tracks", side_effect=fake_generate) as mock_gen,
+            patch.object(cli, "generate_playlist_name", name_mock),
             patch.object(
                 cli.SpotifyClient, "build_playlist", return_value=created
             ) as mock_build,
@@ -160,29 +163,42 @@ class CliTest(unittest.TestCase):
         self.assertIn("https://open.spotify.com/playlist/pl1", stdout.getvalue())
 
     def test_ai_generated_playlist_name_gets_date_suffix(self):
-        with patch.object(
-            cli, "generate_playlist_name", return_value="Late Night Soul"
-        ) as mock_name:
-            code, _, mock_build, _, _, _ = self._invoke_cli(["--count", "1"])
+        mock_name = MagicMock(return_value="Late Night Soul")
+        code, _, mock_build, _, _, _ = self._invoke_cli(["--count", "1"], name_mock=mock_name)
 
         self.assertEqual(code, 0)
         mock_name.assert_called_once()
         expected = f"Late Night Soul ({date.today().isoformat()})"
         self.assertEqual(mock_build.call_args.kwargs["name"], expected)
 
+    def test_dry_run_generates_and_shows_playlist_name(self):
+        mock_name = MagicMock(return_value="Midnight Mix")
+        code, _, mock_build, stdout, _, _ = self._invoke_cli(
+            ["--count", "1", "--dry-run"], name_mock=mock_name
+        )
+
+        self.assertEqual(code, 0)
+        mock_name.assert_called_once()
+        mock_build.assert_not_called()
+        expected = f"Midnight Mix ({date.today().isoformat()})"
+        self.assertIn(f"Playlist name: {expected}", stdout)
+        run_dir = next(p for p in self.artifacts_dir.iterdir() if p.is_dir())
+        metadata = json.loads((run_dir / "metadata.json").read_text())
+        self.assertEqual(metadata["planned_playlist_name"], expected)
+
     def test_explicit_playlist_name_skips_ai_name(self):
-        with patch.object(cli, "generate_playlist_name") as mock_name:
-            code, _, mock_build, _, _, _ = self._invoke_cli(
-                ["--count", "1", "--name", "My Finds"]
-            )
+        mock_name = MagicMock()
+        code, _, mock_build, _, _, _ = self._invoke_cli(
+            ["--count", "1", "--name", "My Finds"], name_mock=mock_name
+        )
 
         self.assertEqual(code, 0)
         mock_name.assert_not_called()
         self.assertEqual(mock_build.call_args.kwargs["name"], "My Finds")
 
     def test_playlist_name_falls_back_when_ai_returns_none(self):
-        with patch.object(cli, "generate_playlist_name", return_value=None):
-            code, _, mock_build, _, _, _ = self._invoke_cli(["--count", "1"])
+        mock_name = MagicMock(return_value=None)
+        code, _, mock_build, _, _, _ = self._invoke_cli(["--count", "1"], name_mock=mock_name)
 
         self.assertEqual(code, 0)
         self.assertEqual(
@@ -191,10 +207,10 @@ class CliTest(unittest.TestCase):
         )
 
     def test_playlist_name_falls_back_when_ai_name_fails(self):
-        with patch.object(
-            cli, "generate_playlist_name", side_effect=RuntimeError("name API down")
-        ):
-            code, _, mock_build, _, stderr, _ = self._invoke_cli(["--count", "1"])
+        mock_name = MagicMock(side_effect=RuntimeError("name API down"))
+        code, _, mock_build, _, stderr, _ = self._invoke_cli(
+            ["--count", "1"], name_mock=mock_name
+        )
 
         self.assertEqual(code, 0)
         self.assertEqual(
