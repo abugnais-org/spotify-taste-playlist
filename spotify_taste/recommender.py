@@ -131,6 +131,7 @@ def build_prompt(
     bpm_min: int | None = None,
     bpm_max: int | None = None,
     exclude_genres: Sequence[str] | None = None,
+    prefer_genres: Sequence[str] | None = None,
 ) -> str:
     known_pct = round((1.0 - new_artist_ratio) * 100)
     new_pct = round(new_artist_ratio * 100)
@@ -140,6 +141,12 @@ def build_prompt(
             "- Do NOT recommend songs from these genres or related subgenres: "
             f"{', '.join(exclude_genres)}. Treat spelling, spacing, and hyphen variants "
             "(e.g. hip-hop = hip hop = hiphop) as the same genre.\n"
+        )
+    if prefer_genres:
+        genre_rule += (
+            "- Favor songs from these genres or related subgenres: "
+            f"{', '.join(prefer_genres)}. Treat spelling, spacing, and hyphen variants "
+            "as the same genre.\n"
         )
     bpm_rule = ""
     if bpm_min is not None and bpm_max is not None:
@@ -504,6 +511,7 @@ def generate_unique_tracks(
     bpm_min: int | None = None,
     bpm_max: int | None = None,
     exclude_genres: Sequence[str] | None = None,
+    prefer_genres: Sequence[str] | None = None,
 ) -> tuple[list[Track], dict[str, str], str | None, str | None]:
     """Ask the LLM for recommendations and resolve target_count tracks not in liked_tracks.
 
@@ -553,6 +561,7 @@ def generate_unique_tracks(
             bpm_min=bpm_min,
             bpm_max=bpm_max,
             exclude_genres=exclude_genres,
+            prefer_genres=prefer_genres,
         )
         response = suggest_fn(
             prompt, provider=provider, api_key=api_key, model=model, temperature=temperature

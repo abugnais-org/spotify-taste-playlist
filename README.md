@@ -38,6 +38,7 @@ Common flags:
 - `--new-artist-ratio 0.5` — share of tracks from artists **not** in your Liked Songs (default 0.5)
 - `--exclude-live`, `--clean` (`--no-explicit`), `--min-year`, `--max-year`, `--max-track-minutes` — track filters
 - `--exclude-genre GENRE` — ask the model to avoid a genre/subgenre, e.g. `rap` or `hip-hop` (repeatable; prompt-only)
+- `--prefer-genre GENRE` — ask the model to favor a genre/subgenre, e.g. `rock`, `metal`, `soul` (repeatable; prompt-only)
 - `--bpm-min` / `--bpm-max` — prompt-guided tempo range (estimated, not a hard filter)
 - `--update NAME_OR_URL` — rolling playlist: append new tracks to the existing playlist, or create it with that exact name if missing
 - `--import-playlist URL_OR_ID` — import an existing playlist's tracks into history and exit (so they're excluded in future runs)

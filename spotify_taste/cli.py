@@ -177,7 +177,14 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         default=None,
         metavar="GENRE",
-        help="Exclude a genre/style, e.g. rap or hip-hop (repeatable).",
+        help="Ask the model to avoid a genre/style, e.g. rap or hip-hop (repeatable).",
+    )
+    parser.add_argument(
+        "--prefer-genre",
+        action="append",
+        default=None,
+        metavar="GENRE",
+        help="Ask the model to favor a genre/style, e.g. rock, metal, or soul (repeatable).",
     )
     parser.add_argument(
         "--max-track-minutes",
@@ -305,6 +312,7 @@ def _run_metadata(
         "max_year": args.max_year,
         "max_track_minutes": args.max_track_minutes,
         "exclude_genres": args.exclude_genre,
+        "prefer_genres": args.prefer_genre,
         "bpm_min": args.bpm_min,
         "bpm_max": args.bpm_max,
         "imported_playlists": args.import_playlist,
@@ -539,6 +547,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             max_year=args.max_year,
             max_track_minutes=args.max_track_minutes,
             exclude_genres=args.exclude_genre,
+            prefer_genres=args.prefer_genre,
             bpm_min=args.bpm_min,
             bpm_max=args.bpm_max,
         )

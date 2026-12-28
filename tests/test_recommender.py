@@ -368,6 +368,24 @@ class RecommenderTest(unittest.TestCase):
             '"playlist_description": "One short sentence describing the playlist"',
             prompt,
         )
+    def test_build_prompt_includes_preferred_genres_rule(self):
+        prompt = build_prompt(
+            [Track(id="1", uri="u1", name="Song", artists=("Artist",))],
+            3,
+            prefer_genres=["rock", "metal", "soul"],
+        )
+        self.assertIn(
+            "Favor songs from these genres or related subgenres: rock, metal, soul",
+            prompt,
+        )
+        self.assertIn("Treat spelling, spacing, and hyphen variants", prompt)
+        self.assertNotIn(
+            "Favor songs from these genres",
+            build_prompt(
+                [Track(id="1", uri="u1", name="Song", artists=("Artist",))], 3
+            ),
+        )
+
     def test_build_prompt_includes_excluded_genres_rule(self):
         prompt = build_prompt(
             [Track(id="1", uri="u1", name="Song", artists=("Artist",))],
