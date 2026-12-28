@@ -116,9 +116,27 @@ def build_prompt(
     half_life_days: float = 365.0,
     max_per_artist: int = 0,
     new_artist_ratio: float = 0.5,
+    bpm_min: int | None = None,
+    bpm_max: int | None = None,
 ) -> str:
     known_pct = round((1.0 - new_artist_ratio) * 100)
     new_pct = round(new_artist_ratio * 100)
+    bpm_rule = ""
+    if bpm_min is not None and bpm_max is not None:
+        bpm_rule = (
+            f"- Tempo: aim for songs around {bpm_min}-{bpm_max} BPM "
+            "(use your best tempo estimate).\n"
+        )
+    elif bpm_min is not None:
+        bpm_rule = (
+            f"- Tempo: aim for songs at or above roughly {bpm_min} BPM "
+            "(use your best tempo estimate).\n"
+        )
+    elif bpm_max is not None:
+        bpm_rule = (
+            f"- Tempo: aim for songs at or below roughly {bpm_max} BPM "
+            "(use your best tempo estimate).\n"
+        )
     artist_counts = Counter(t.primary_artist for t in liked_tracks if t.primary_artist)
     top_artists = ", ".join(f"{name} ({n})" for name, n in artist_counts.most_common(25))
     sampled = sample_tracks(
@@ -163,6 +181,7 @@ def build_prompt(
         f"- Artist mix: aim for about {new_pct}% of songs by artists NOT in Liked Songs (new artists that fit the user's taste) and {known_pct}% by artists already in Liked Songs.\n"
         "- Give the playlist a short, catchy name in playlist_name that fits the recommended songs (do not include a date).\n"
         "- Write a one-sentence playlist_description that captures the playlist's sound or mood (do not include a date).\n"
+        f"{bpm_rule}"
         "- Use exact official song titles and primary artist names so Spotify search finds them.\n"
         "- Return JSON only, with no markdown fences or extra prose.\n\n"
         f"{vibe_section}{avoid_section}"
@@ -431,6 +450,8 @@ def generate_unique_tracks(
     min_year: int | None = None,
     max_year: int | None = None,
     max_track_minutes: float | None = None,
+    bpm_min: int | None = None,
+    bpm_max: int | None = None,
 ) -> tuple[list[Track], dict[str, str], str | None, str | None]:
     """Ask the LLM for recommendations and resolve target_count tracks not in liked_tracks.
 
@@ -477,6 +498,8 @@ def generate_unique_tracks(
             half_life_days=half_life_days,
             max_per_artist=max_per_artist,
             new_artist_ratio=new_artist_ratio,
+            bpm_min=bpm_min,
+            bpm_max=bpm_max,
         )
         response = suggest_fn(
             prompt, provider=provider, api_key=api_key, model=model, temperature=temperature

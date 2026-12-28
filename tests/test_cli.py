@@ -155,6 +155,27 @@ class CliTest(unittest.TestCase):
         self.assertEqual(kwargs["max_year"], 2020)
         self.assertEqual(kwargs["max_track_minutes"], 6.0)
 
+    def test_bpm_flags_reach_generation(self):
+        code, mock_gen, _, _, _, _ = self._invoke_cli(
+            ["--count", "1", "--name", "My Finds", "--bpm-min", "90", "--bpm-max", "120"]
+        )
+        self.assertEqual(code, 0)
+        kwargs = mock_gen.call_args.kwargs
+        self.assertEqual(kwargs["bpm_min"], 90)
+        self.assertEqual(kwargs["bpm_max"], 120)
+
+    def test_bpm_min_after_max_returns_error(self):
+        with patch("sys.stderr", new=io.StringIO()) as stderr:
+            code = cli.main(["--bpm-min", "130", "--bpm-max", "100"])
+        self.assertEqual(code, 1)
+        self.assertIn("--bpm-min", stderr.getvalue())
+
+    def test_nonpositive_bpm_returns_error(self):
+        with patch("sys.stderr", new=io.StringIO()) as stderr:
+            code = cli.main(["--bpm-min", "0"])
+        self.assertEqual(code, 1)
+        self.assertIn("--bpm-min", stderr.getvalue())
+
     def test_ai_description_used_by_default(self):
         code, _, mock_build, _, _, _ = self._invoke_cli(
             ["--count", "1"], generated_description="Warm soul and sharp boom-bap."

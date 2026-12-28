@@ -169,6 +169,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="Exclude tracks longer than this many minutes.",
     )
     parser.add_argument(
+        "--bpm-min",
+        type=int,
+        default=None,
+        help="Prompt the model to favor songs at or above this BPM (estimated).",
+    )
+    parser.add_argument(
+        "--bpm-max",
+        type=int,
+        default=None,
+        help="Prompt the model to favor songs at or below this BPM (estimated).",
+    )
+    parser.add_argument(
         "--import-playlist",
         action="append",
         default=None,
@@ -236,6 +248,8 @@ def _run_metadata(
         "min_year": args.min_year,
         "max_year": args.max_year,
         "max_track_minutes": args.max_track_minutes,
+        "bpm_min": args.bpm_min,
+        "bpm_max": args.bpm_max,
         "imported_playlists": args.import_playlist,
         "dry_run": args.dry_run,
         "allow_repeats": args.allow_repeats,
@@ -298,6 +312,20 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.max_track_minutes is not None and args.max_track_minutes <= 0:
         print("Error: --max-track-minutes must be greater than 0.", file=sys.stderr)
+        return 1
+
+    if (args.bpm_min is not None and args.bpm_min <= 0) or (
+        args.bpm_max is not None and args.bpm_max <= 0
+    ):
+        print("Error: --bpm-min and --bpm-max must be greater than 0.", file=sys.stderr)
+        return 1
+
+    if (
+        args.bpm_min is not None
+        and args.bpm_max is not None
+        and args.bpm_min > args.bpm_max
+    ):
+        print("Error: --bpm-min cannot be greater than --bpm-max.", file=sys.stderr)
         return 1
 
     recorder: RunRecorder | None = None
@@ -426,6 +454,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             min_year=args.min_year,
             max_year=args.max_year,
             max_track_minutes=args.max_track_minutes,
+            bpm_min=args.bpm_min,
+            bpm_max=args.bpm_max,
         )
 
         if not tracks:

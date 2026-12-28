@@ -323,6 +323,16 @@ class RecommenderTest(unittest.TestCase):
         )
         self.assertIn("50% by artists already in Liked Songs", prompt)
 
+    def test_build_prompt_includes_bpm_range(self):
+        liked = [Track(id="1", uri="u1", name="Song", artists=("Artist",))]
+        both = build_prompt(liked, 3, bpm_min=90, bpm_max=120)
+        self.assertIn("aim for songs around 90-120 BPM", both)
+        only_min = build_prompt(liked, 3, bpm_min=100)
+        self.assertIn("aim for songs at or above roughly 100 BPM", only_min)
+        only_max = build_prompt(liked, 3, bpm_max=120)
+        self.assertIn("aim for songs at or below roughly 120 BPM", only_max)
+        self.assertNotIn("Tempo:", build_prompt(liked, 3))
+
     def test_build_prompt_uses_custom_new_artist_ratio(self):
         prompt = build_prompt(
             [Track(id="1", uri="u1", name="Song", artists=("Artist",))],

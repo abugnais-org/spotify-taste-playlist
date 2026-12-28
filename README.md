@@ -75,6 +75,7 @@ spotify-taste --vibe "gym workout"   # also: running, chilling, etc.
 spotify-taste --half-life-days 180 --max-per-artist 3   # stronger recency bias, tighter artist cap
 spotify-taste --new-artist-ratio 0.7   # more discovery: ~70% from artists not in Liked Songs
 spotify-taste --exclude-live --clean --min-year 1990 --max-year 2020 --max-track-minutes 6
+spotify-taste --bpm-min 90 --bpm-max 120   # prompt-guided tempo range (model-estimated)
 spotify-taste --import-playlist "https://open.spotify.com/playlist/<id>"   # skip its tracks in future runs
 spotify-taste --allow-repeats   # include tracks from earlier generated playlists
 spotify-taste --no-browser   # print auth URL instead of opening browser
@@ -89,6 +90,7 @@ spotify-taste --logout       # remove cached token (~/.config/spotify-taste-play
 - `--seed` makes the liked-song sampling reproducible (the LLM's own output still varies), `--temperature` (0–2, default 0.9) controls randomness, `--vibe TEXT` (e.g. running, chilling, gym workout, road trip) tells the model to adapt recommendations to that activity/mood/setting (`--theme` is accepted as an alias), and repeatable `--avoid ARTIST` both steers the prompt and hard-filters that artist.
 - Recommendations are balanced between artists already in your Liked Songs and artists not in your Liked Songs; the default `--new-artist-ratio 0.5` targets half from new artists (a 20-song run gets at least 10) and selection caps known-artist tracks at the complement. Tune with `--new-artist-ratio` between 0 and 1.
 - Optional filters applied after Spotify resolution: `--exclude-live` (drops live recordings), `--no-explicit` / `--clean` (drops explicit lyrics), `--min-year` / `--max-year` (release year), and `--max-track-minutes` (track length). Filtered suggestions are recorded as `filtered` with a `detail` reason.
+- `--bpm-min` / `--bpm-max` steer the model toward a tempo range. Spotify's audio-features endpoint is deprecated, so BPM is a prompt-level estimate, not a hard post-filter.
 - `--import-playlist URL_OR_ID` (repeatable) records an existing playlist's tracks in history so they aren't recommended again. Reading playlists needs the `playlist-read-private` scope; if your cached token predates it, run `--logout` once and re-authorize.
 - The prompt sample is recency-weighted by when each song was liked (default 365-day half-life; `--half-life-days 0` disables recency weighting) and softly capped per primary artist (`--max-per-artist`, default `0` = auto: at least 3, otherwise 2% of the sample). A fill pass guarantees the sample still reaches `--max-liked-in-prompt`.
 
