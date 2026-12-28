@@ -6,6 +6,7 @@ from pathlib import Path
 import sqlite3
 import sys
 
+from .artifacts import RunRecorder, create_run_dir
 from .auth import clear_token, get_access_token
 from .config import AppConfig, DEFAULT_TOKEN_PATH, load_dotenv
 from .models import Track
@@ -124,6 +125,19 @@ def build_parser() -> argparse.ArgumentParser:
         help="Artist to avoid recommending (repeatable).",
     )
     parser.add_argument(
+        "--no-artifacts",
+        action="store_true",
+        help="Do not write per-run prompt/suggestion artifacts.",
+    )
+    parser.add_argument(
+        "--artifacts-dir",
+        default=None,
+        help=(
+            "Directory for per-run artifacts (default: env SPOTIFY_ARTIFACTS_DIR "
+            "or ~/.config/spotify-taste-playlist/runs)."
+        ),
+    )
+    parser.add_argument(
         "--allow-repeats",
         action="store_true",
         help="Allow tracks from previously generated playlists to be recommended again.",
@@ -139,6 +153,34 @@ def build_parser() -> argparse.ArgumentParser:
         help="Clear the cached Spotify token and exit.",
     )
     return parser
+
+
+def _run_metadata(
+    args,
+    *,
+    provider: str,
+    model: str,
+    liked_count: int,
+    playlist=None,
+) -> dict:
+    return {
+        "provider": provider,
+        "model": model,
+        "seed": args.seed,
+        "temperature": args.temperature,
+        "theme": args.theme,
+        "avoid": args.avoid,
+        "count": args.count,
+        "max_liked_in_prompt": args.max_liked_in_prompt,
+        "half_life_days": args.half_life_days,
+        "max_per_artist": args.max_per_artist,
+        "dry_run": args.dry_run,
+        "allow_repeats": args.allow_repeats,
+        "liked_count": liked_count,
+        "playlist_id": playlist.id if playlist is not None else None,
+        "playlist_name": playlist.name if playlist is not None else None,
+        "playlist_url": playlist.url if playlist is not None else None,
+    }
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -176,6 +218,24 @@ def main(argv: Sequence[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 1
+
+    recorder: RunRecorder | None = None
+    if not args.no_artifacts:
+        artifacts_base = Path(
+            args.artifacts_dir
+            or os.environ.get(
+                "SPOTIFY_ARTIFACTS_DIR",
+                str(Path.home() / ".config" / "spotify-taste-playlist" / "runs"),
+            )
+        ).expanduser()
+        try:
+            recorder = RunRecorder(create_run_dir(artifacts_base))
+        except OSError as exc:
+            print(
+                f"Error: could not create artifacts directory under {artifacts_base}: {exc}",
+                file=sys.stderr,
+            )
+            return 1
 
     try:
         config = AppConfig.from_env()
@@ -237,11 +297,33 @@ def main(argv: Sequence[str] | None = None) -> int:
             excluded_dedup_keys=excluded_dedup_keys,
             half_life_days=args.half_life_days,
             max_per_artist=args.max_per_artist,
+            on_round=recorder.record_round if recorder is not None else None,
         )
 
         if not tracks:
             print("Error: could not find any matching new tracks on Spotify.", file=sys.stderr)
             return 1
+
+        def write_metadata(playlist=None) -> bool:
+            if recorder is None:
+                return True
+            try:
+                recorder.write_metadata(
+                    _run_metadata(
+                        args,
+                        provider=provider,
+                        model=model,
+                        liked_count=len(liked_tracks),
+                        playlist=playlist,
+                    )
+                )
+            except OSError as exc:
+                print(
+                    f"Error: could not write run metadata in {recorder.run_dir}: {exc}",
+                    file=sys.stderr,
+                )
+                return False
+            return True
 
         if len(tracks) < args.count:
             print(
@@ -273,6 +355,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
                 return 1
             print("\nDry run enabled — no playlist was created.")
+            if not write_metadata():
+                return 1
+            if recorder is not None:
+                print(f"Artifacts: {recorder.run_dir}")
             return 0
 
         playlist_name = args.name or f"Taste Discovery ({date.today().isoformat()})"
@@ -309,6 +395,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 1
         print(f"\nCreated playlist: {playlist.name}")
         print(f"URL: {playlist.url}")
+        if not write_metadata(playlist):
+            return 1
+        if recorder is not None:
+            print(f"Artifacts: {recorder.run_dir}")
         return 0
     except RuntimeError as exc:
         print(f"Error: {exc}", file=sys.stderr)

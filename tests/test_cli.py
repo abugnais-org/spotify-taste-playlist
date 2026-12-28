@@ -1,4 +1,5 @@
 import io
+import json
 import sqlite3
 import tempfile
 import unittest
@@ -16,6 +17,7 @@ class CliTest(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.db_path = Path(self._tmp.name) / "app.db"
+        self.artifacts_dir = Path(self._tmp.name) / "artifacts"
 
     def _fake_config(self, db_path: Path | None = None) -> AppConfig:
         return AppConfig(
@@ -39,19 +41,40 @@ class CliTest(unittest.TestCase):
             url="https://open.spotify.com/playlist/pl1",
             tracks=(rec,),
         )
+
+        def fake_generate(liked_tracks, searcher, **kwargs):
+            on_round = kwargs.get("on_round")
+            if on_round is not None:
+                on_round(
+                    {
+                        "round": 1,
+                        "prompt": "PROMPT TEXT",
+                        "suggestions": [
+                            {
+                                "title": rec.name,
+                                "artist": rec.primary_artist,
+                                "reason": "good",
+                                "outcome": "selected",
+                                "detail": "",
+                            }
+                        ],
+                    }
+                )
+            return [rec], {}
+
         with (
             patch.object(cli.AppConfig, "from_env", return_value=fake_cfg),
-            patch.object(cli, "get_access_token", return_value="tok"),
+            patch.object(cli, "get_access_token", return_value="tok") as mock_token,
             patch.object(cli.SpotifyClient, "get_all_liked_tracks", return_value=liked),
-            patch.object(cli, "generate_unique_tracks", return_value=([rec], {})) as mock_gen,
+            patch.object(cli, "generate_unique_tracks", side_effect=fake_generate) as mock_gen,
             patch.object(
                 cli.SpotifyClient, "build_playlist", return_value=created
             ) as mock_build,
             patch("sys.stdout", new=io.StringIO()) as stdout,
             patch("sys.stderr", new=io.StringIO()) as stderr,
         ):
-            code = cli.main(argv)
-        return code, mock_gen, mock_build, stdout.getvalue(), stderr.getvalue()
+            code = cli.main(["--artifacts-dir", str(self.artifacts_dir), *argv])
+        return code, mock_gen, mock_build, stdout.getvalue(), stderr.getvalue(), mock_token
 
     def test_invalid_count_returns_error(self):
         with patch("sys.stderr", new=io.StringIO()) as stderr:
@@ -66,7 +89,7 @@ class CliTest(unittest.TestCase):
         self.assertIn("--temperature", stderr.getvalue())
 
     def test_sampling_flags_reach_generation(self):
-        code, mock_gen, _, _, _ = self._invoke_cli(
+        code, mock_gen, _, _, _, _ = self._invoke_cli(
             [
                 "--count", "1", "--name", "My Finds",
                 "--half-life-days", "30", "--max-per-artist", "2",
@@ -151,7 +174,7 @@ class CliTest(unittest.TestCase):
         )
         store.record_generated_tracks(run_id, [rec])
 
-        code, mock_gen, _, _, _ = self._invoke_cli(
+        code, mock_gen, _, _, _, _ = self._invoke_cli(
             [
                 "--count", "1", "--name", "My Finds",
                 "--seed", "7", "--temperature", "0.5",
@@ -185,7 +208,7 @@ class CliTest(unittest.TestCase):
         )
         store.record_generated_tracks(run_id, [rec])
 
-        code, mock_gen, _, _, _ = self._invoke_cli(
+        code, mock_gen, _, _, _, _ = self._invoke_cli(
             ["--count", "1", "--name", "My Finds", "--allow-repeats"]
         )
 
@@ -195,10 +218,10 @@ class CliTest(unittest.TestCase):
         self.assertEqual(kwargs["excluded_dedup_keys"], set())
 
     def test_dry_run_does_not_poison_future_exclusions(self):
-        code, _, _, _, _ = self._invoke_cli(["--count", "1", "--dry-run"])
+        code, _, _, _, _, _ = self._invoke_cli(["--count", "1", "--dry-run"])
         self.assertEqual(code, 0)
 
-        code, mock_gen, _, _, _ = self._invoke_cli(["--count", "1", "--name", "My Finds"])
+        code, mock_gen, _, _, _, _ = self._invoke_cli(["--count", "1", "--name", "My Finds"])
         self.assertEqual(code, 0)
         kwargs = mock_gen.call_args.kwargs
         self.assertEqual(kwargs["excluded_track_ids"], set())
@@ -227,7 +250,7 @@ class CliTest(unittest.TestCase):
         with patch.object(
             TasteStore, "excluded_track_ids", side_effect=sqlite3.OperationalError("locked")
         ):
-            code, _, _, _, stderr = self._invoke_cli(["--count", "1", "--name", "My Finds"])
+            code, _, _, _, stderr, _ = self._invoke_cli(["--count", "1", "--name", "My Finds"])
         self.assertEqual(code, 1)
         self.assertIn("Error:", stderr)
 
@@ -235,7 +258,7 @@ class CliTest(unittest.TestCase):
         with patch.object(
             TasteStore, "record_run", side_effect=sqlite3.OperationalError("disk full")
         ):
-            code, _, _, _, stderr = self._invoke_cli(["--count", "1", "--dry-run"])
+            code, _, _, _, stderr, _ = self._invoke_cli(["--count", "1", "--dry-run"])
         self.assertEqual(code, 1)
         self.assertIn("Error:", stderr)
 
@@ -245,7 +268,7 @@ class CliTest(unittest.TestCase):
             "record_created_run",
             side_effect=sqlite3.OperationalError("disk full"),
         ):
-            code, _, _, stdout, stderr = self._invoke_cli(
+            code, _, _, stdout, stderr, _ = self._invoke_cli(
                 ["--count", "1", "--name", "My Finds"]
             )
         self.assertEqual(code, 1)
@@ -279,12 +302,52 @@ class CliTest(unittest.TestCase):
         self.assertEqual(wrapper.search_track("New Song", "New Art"), rec)
         self.assertEqual(fake.calls, 2)
 
+    def test_dry_run_writes_artifacts(self):
+        code, _, _, _, _, _ = self._invoke_cli(["--count", "1", "--dry-run"])
+        self.assertEqual(code, 0)
+
+        run_dirs = [p for p in self.artifacts_dir.iterdir() if p.is_dir()]
+        self.assertEqual(len(run_dirs), 1)
+        run_dir = run_dirs[0]
+        self.assertEqual((run_dir / "prompts" / "round-1.txt").read_text(), "PROMPT TEXT")
+        self.assertTrue((run_dir / "suggestions.json").is_file())
+        metadata = json.loads((run_dir / "metadata.json").read_text())
+        self.assertTrue(metadata["dry_run"])
+        self.assertEqual(metadata["provider"], "gemini")
+
+    def test_created_run_metadata_includes_playlist(self):
+        code, _, _, _, _, _ = self._invoke_cli(["--count", "1", "--name", "My Finds"])
+        self.assertEqual(code, 0)
+
+        run_dir = next(p for p in self.artifacts_dir.iterdir() if p.is_dir())
+        metadata = json.loads((run_dir / "metadata.json").read_text())
+        self.assertFalse(metadata["dry_run"])
+        self.assertEqual(metadata["playlist_id"], "pl1")
+        self.assertEqual(metadata["playlist_name"], "My Finds")
+        self.assertEqual(metadata["playlist_url"], "https://open.spotify.com/playlist/pl1")
+
+    def test_no_artifacts_creates_no_directory(self):
+        code, _, _, _, _, _ = self._invoke_cli(["--count", "1", "--dry-run", "--no-artifacts"])
+        self.assertEqual(code, 0)
+        self.assertFalse(self.artifacts_dir.exists())
+
+    def test_unwritable_artifacts_dir_fails_before_auth(self):
+        blocker = Path(self._tmp.name) / "artifact-blocker"
+        blocker.write_text("not a directory", encoding="utf-8")
+        self.artifacts_dir = blocker / "runs"
+
+        code, _, _, _, stderr, mock_token = self._invoke_cli(["--count", "1"])
+
+        self.assertEqual(code, 1)
+        self.assertIn("Error:", stderr)
+        mock_token.assert_not_called()
+
     def test_unwritable_db_path_returns_error(self):
         blocker = Path(self._tmp.name) / "blocker"
         blocker.write_text("not a directory", encoding="utf-8")
         bad_db_path = blocker / "app.db"
 
-        code, _, _, _, stderr = self._invoke_cli(["--count", "1"], db_path=bad_db_path)
+        code, _, _, _, stderr, _ = self._invoke_cli(["--count", "1"], db_path=bad_db_path)
 
         self.assertEqual(code, 1)
         self.assertIn("Error:", stderr)
