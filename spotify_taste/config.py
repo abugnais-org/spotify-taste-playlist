@@ -5,6 +5,7 @@ from urllib.parse import urlparse
 
 DEFAULT_REDIRECT_URI = "http://127.0.0.1:8888/callback"
 DEFAULT_TOKEN_PATH = Path.home() / ".config" / "spotify-taste-playlist" / "token.json"
+DEFAULT_DB_PATH = Path.home() / ".config" / "spotify-taste-playlist" / "app.db"
 DEFAULT_GEMINI_MODEL = "gemini-3.5-flash"
 DEFAULT_OPENAI_MODEL = "gpt-6.2-sol"
 
@@ -52,6 +53,7 @@ class AppConfig:
     gemini_model: str
     openai_api_key: str | None
     openai_model: str
+    db_path: Path = DEFAULT_DB_PATH
 
     @classmethod
     def from_env(
@@ -74,6 +76,9 @@ class AppConfig:
             if token_path is not None
             else Path(os.environ.get("SPOTIFY_TOKEN_PATH", str(DEFAULT_TOKEN_PATH)))
         )
+        resolved_db_path = Path(
+            os.environ.get("SPOTIFY_DB_PATH", str(DEFAULT_DB_PATH))
+        ).expanduser()
         return cls(
             spotify_client_id=client_id,
             spotify_redirect_uri=redirect_uri,
@@ -84,6 +89,7 @@ class AppConfig:
             openai_api_key=os.environ.get("OPENAI_API_KEY", "").strip() or None,
             openai_model=os.environ.get("OPENAI_MODEL", DEFAULT_OPENAI_MODEL).strip()
             or DEFAULT_OPENAI_MODEL,
+            db_path=resolved_db_path,
         )
 
     def resolve_provider(self, requested: str = "auto") -> tuple[str, str, str]:

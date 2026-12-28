@@ -1,0 +1,189 @@
+import json
+import sqlite3
+from collections.abc import Sequence
+from datetime import datetime, timezone
+from pathlib import Path
+
+from .models import Track, normalize_text, normalize_title
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS runs (
+    id INTEGER PRIMARY KEY,
+    created_at TEXT,
+    provider TEXT,
+    model TEXT,
+    seed INTEGER,
+    temperature REAL,
+    theme TEXT,
+    dry_run INTEGER,
+    playlist_id TEXT,
+    playlist_name TEXT,
+    playlist_url TEXT
+);
+CREATE TABLE IF NOT EXISTS generated_tracks (
+    id INTEGER PRIMARY KEY,
+    run_id INTEGER REFERENCES runs(id),
+    track_id TEXT,
+    uri TEXT,
+    title TEXT,
+    primary_artist TEXT,
+    norm_title TEXT,
+    norm_artist TEXT,
+    created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS search_cache (
+    norm_title TEXT,
+    norm_artist TEXT,
+    track_id TEXT,
+    uri TEXT,
+    name TEXT,
+    artists_json TEXT,
+    album TEXT,
+    url TEXT,
+    cached_at TEXT,
+    PRIMARY KEY(norm_title, norm_artist)
+);
+PRAGMA user_version = 1;
+"""
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+class TasteStore:
+    """Local SQLite store for generation history and search-resolution cache."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(self.path)
+        with self._conn:
+            self._conn.executescript(_SCHEMA)
+
+    def record_run(
+        self,
+        *,
+        provider: str,
+        model: str,
+        seed: int | None,
+        temperature: float,
+        theme: str | None,
+        dry_run: bool,
+        playlist_id: str | None = None,
+        playlist_name: str | None = None,
+        playlist_url: str | None = None,
+    ) -> int:
+        with self._conn:
+            cursor = self._conn.execute(
+                """
+                INSERT INTO runs (
+                    created_at, provider, model, seed, temperature, theme,
+                    dry_run, playlist_id, playlist_name, playlist_url
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    _utc_now_iso(),
+                    provider,
+                    model,
+                    seed,
+                    temperature,
+                    theme,
+                    int(dry_run),
+                    playlist_id,
+                    playlist_name,
+                    playlist_url,
+                ),
+            )
+        return int(cursor.lastrowid)
+
+    def record_generated_tracks(self, run_id: int, tracks: Sequence[Track]) -> None:
+        now = _utc_now_iso()
+        rows = [
+            (
+                run_id,
+                track.id,
+                track.uri,
+                track.name,
+                track.primary_artist,
+                normalize_title(track.name),
+                normalize_text(track.primary_artist),
+                now,
+            )
+            for track in tracks
+        ]
+        with self._conn:
+            self._conn.executemany(
+                """
+                INSERT INTO generated_tracks (
+                    run_id, track_id, uri, title, primary_artist,
+                    norm_title, norm_artist, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                rows,
+            )
+
+    def excluded_track_ids(self) -> set[str]:
+        rows = self._conn.execute(
+            """
+            SELECT DISTINCT g.track_id
+            FROM generated_tracks g
+            JOIN runs r ON r.id = g.run_id
+            WHERE r.dry_run = 0
+            """
+        ).fetchall()
+        return {str(row[0]) for row in rows}
+
+    def excluded_dedup_keys(self) -> set[tuple[str, str]]:
+        rows = self._conn.execute(
+            """
+            SELECT DISTINCT g.norm_title, g.norm_artist
+            FROM generated_tracks g
+            JOIN runs r ON r.id = g.run_id
+            WHERE r.dry_run = 0
+            """
+        ).fetchall()
+        return {(str(row[0]), str(row[1])) for row in rows}
+
+    def get_search_cache(self, title: str, artist: str) -> Track | None:
+        row = self._conn.execute(
+            """
+            SELECT track_id, uri, name, artists_json, album, url
+            FROM search_cache
+            WHERE norm_title = ? AND norm_artist = ?
+            """,
+            (normalize_title(title), normalize_text(artist)),
+        ).fetchone()
+        if row is None:
+            return None
+        artists = json.loads(row[3]) if row[3] else []
+        return Track(
+            id=str(row[0]),
+            uri=str(row[1]),
+            name=str(row[2]),
+            artists=tuple(str(a) for a in artists),
+            album=str(row[4] or ""),
+            url=str(row[5] or ""),
+        )
+
+    def put_search_cache(self, title: str, artist: str, track: Track) -> None:
+        with self._conn:
+            self._conn.execute(
+                """
+                INSERT OR REPLACE INTO search_cache (
+                    norm_title, norm_artist, track_id, uri, name,
+                    artists_json, album, url, cached_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    normalize_title(title),
+                    normalize_text(artist),
+                    track.id,
+                    track.uri,
+                    track.name,
+                    json.dumps(list(track.artists)),
+                    track.album,
+                    track.url,
+                    _utc_now_iso(),
+                ),
+            )
