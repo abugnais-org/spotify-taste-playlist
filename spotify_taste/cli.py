@@ -280,6 +280,19 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 1
         print(f"Fetched {len(liked_tracks)} liked songs.")
 
+        def record_round(event: dict) -> None:
+            nonlocal recorder
+            if recorder is None:
+                return
+            try:
+                recorder.record_round(event)
+            except OSError as exc:
+                print(
+                    f"Warning: could not write run artifacts in {recorder.run_dir}: {exc}",
+                    file=sys.stderr,
+                )
+                recorder = None
+
         tracks, reasons = generate_unique_tracks(
             liked_tracks,
             _CachedSearcher(spotify, store),
@@ -297,7 +310,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             excluded_dedup_keys=excluded_dedup_keys,
             half_life_days=args.half_life_days,
             max_per_artist=args.max_per_artist,
-            on_round=recorder.record_round if recorder is not None else None,
+            on_round=record_round if recorder is not None else None,
         )
 
         if not tracks:

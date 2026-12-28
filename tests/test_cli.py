@@ -331,6 +331,15 @@ class CliTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertFalse(self.artifacts_dir.exists())
 
+    def test_mid_run_artifact_write_failure_warns_and_continues(self):
+        with patch.object(cli.RunRecorder, "record_round", side_effect=OSError("disk full")):
+            code, _, _, stdout, stderr, _ = self._invoke_cli(
+                ["--count", "1", "--name", "My Finds"]
+            )
+        self.assertEqual(code, 0)
+        self.assertIn("https://open.spotify.com/playlist/pl1", stdout)
+        self.assertIn("Warning:", stderr)
+
     def test_unwritable_artifacts_dir_fails_before_auth(self):
         blocker = Path(self._tmp.name) / "artifact-blocker"
         blocker.write_text("not a directory", encoding="utf-8")
