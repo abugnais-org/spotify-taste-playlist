@@ -64,4 +64,4 @@ python3 -m unittest discover -s tests -v
 ruff check .   # lint (pip install ruff)
 ```
 
-Both run on GitHub Actions on pushes/PRs to `main` (tests on Python 3.10 and 3.13, plus ruff lint).
+Both run on GitHub Actions on pushes/PRs to `main` (tests on Python 3.15, plus ruff lint).
