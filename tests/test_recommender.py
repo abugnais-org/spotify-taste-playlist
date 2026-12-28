@@ -307,6 +307,13 @@ class RecommenderTest(unittest.TestCase):
         )
         self.assertIn('"playlist_name": "Short catchy playlist name"', prompt)
 
+    def test_build_prompt_requests_balanced_known_and_new_artists(self):
+        prompt = build_prompt(
+            [Track(id="1", uri="u1", name="Song", artists=("Artist",))], 20
+        )
+        self.assertIn("Balance artists 50/50", prompt)
+        self.assertIn("half by artists NOT in Liked Songs", prompt)
+
     def test_call_opencode_uses_go_endpoint_headers_and_model(self):
         captured = {}
 
@@ -555,6 +562,43 @@ class RecommenderTest(unittest.TestCase):
             avoid_artists=["Bad Artist"],
         )
         self.assertEqual([t.id for t in selected], ["good1"])
+
+    def test_generate_unique_tracks_caps_known_artist_songs_at_half(self):
+        liked = [Track(id="l1", uri="u:l1", name="Liked Song", artists=("Queen",))]
+        search_map = {}
+        for i in range(3):
+            search_map[(f"Known {i}", "Queen")] = Track(
+                id=f"k{i}", uri=f"u:k{i}", name=f"Known {i}", artists=("Queen",)
+            )
+            search_map[(f"New {i}", f"New Artist {i}")] = Track(
+                id=f"n{i}",
+                uri=f"u:n{i}",
+                name=f"New {i}",
+                artists=(f"New Artist {i}",),
+            )
+
+        def fake_suggest(prompt, **kwargs):
+            return [
+                Suggestion(f"Known {i}", "Queen", "known artist") for i in range(3)
+            ] + [
+                Suggestion(f"New {i}", f"New Artist {i}", "new artist") for i in range(3)
+            ]
+
+        events = []
+        selected, _, _ = generate_unique_tracks(
+            liked,
+            _FakeSearcher(search_map),
+            provider="opencode",
+            api_key="k",
+            model="m",
+            target_count=4,
+            suggest_fn=fake_suggest,
+            on_round=events.append,
+        )
+
+        self.assertEqual([t.id for t in selected], ["k0", "k1", "n0", "n1"])
+        outcomes = {s["title"]: s["outcome"] for s in events[0]["suggestions"]}
+        self.assertEqual(outcomes["Known 2"], "known_artist_quota")
 
     def test_generate_unique_tracks_captures_playlist_name(self):
         liked = [Track(id="l1", uri="u:l1", name="Liked Song", artists=("Liked Artist",))]

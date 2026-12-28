@@ -157,6 +157,7 @@ def build_prompt(
         "Rules:\n"
         "- Recommend new songs: do not recommend any song already in Liked Songs (including alternate editions or remasters).\n"
         "- Do not exclude artists because they appear in Liked Songs — only the individual songs are off-limits.\n"
+        "- Balance artists 50/50: aim for about half the songs by artists already in Liked Songs and half by artists NOT in Liked Songs (new artists that fit the user's taste).\n"
         "- Give the playlist a short, catchy name in playlist_name that fits the recommended songs (do not include a date).\n"
         "- Use exact official song titles and primary artist names so Spotify search finds them.\n"
         "- Return JSON only, with no markdown fences or extra prose.\n\n"
@@ -420,6 +421,9 @@ def generate_unique_tracks(
     """
     liked_ids = {t.id for t in liked_tracks}
     liked_keys = {t.dedup_key for t in liked_tracks}
+    liked_artists = {normalize_text(a) for t in liked_tracks for a in t.artists if a}
+    known_quota = (target_count + 1) // 2
+    known_selected = 0
     rng = random.Random(seed) if seed is not None else None
     avoid_norm = {normalize_text(a) for a in avoid_artists or ()}
     excluded_ids = excluded_track_ids or set()
@@ -507,7 +511,16 @@ def generate_unique_tracks(
                 entry["outcome"] = "excluded_after_resolution"
                 continue
 
+            is_known_artist = any(
+                normalize_text(a) in liked_artists for a in track.artists
+            )
+            if is_known_artist and known_selected >= known_quota:
+                entry["outcome"] = "known_artist_quota"
+                continue
+
             entry["outcome"] = "selected"
+            if is_known_artist:
+                known_selected += 1
             selected.append(track)
             selected_ids.add(track.id)
             selected_keys.add(track.dedup_key)
