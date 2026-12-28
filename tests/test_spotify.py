@@ -96,6 +96,44 @@ class SpotifyClientTest(unittest.TestCase):
         self.assertEqual(found.id, "right")
         self.assertEqual(seen_limits, [10])
 
+    def test_search_track_prefers_album_version_over_live(self):
+        def fake_open(req, timeout=30):
+            return _FakeResponse(
+                {
+                    "tracks": {
+                        "items": [
+                            _raw_track("live", "Wasted Years - Live in Monterrey 22 February 2008", "Iron Maiden"),
+                            _raw_track("album", "Wasted Years", "Iron Maiden"),
+                        ]
+                    }
+                }
+            )
+
+        client = SpotifyClient("tok", opener=fake_open)
+        found = client.search_track("Wasted Years", "Iron Maiden")
+        self.assertIsNotNone(found)
+        assert found is not None
+        self.assertEqual(found.id, "album")
+
+    def test_search_track_does_not_treat_live_in_song_title_as_live_recording(self):
+        def fake_open(req, timeout=30):
+            return _FakeResponse(
+                {
+                    "tracks": {
+                        "items": [
+                            _raw_track("live", "Live Forever - Live at Knebworth", "Oasis"),
+                            _raw_track("album", "Live Forever", "Oasis"),
+                        ]
+                    }
+                }
+            )
+
+        client = SpotifyClient("tok", opener=fake_open)
+        found = client.search_track("Live Forever", "Oasis")
+        self.assertIsNotNone(found)
+        assert found is not None
+        self.assertEqual(found.id, "album")
+
     def test_build_playlist_uses_me_playlists_and_items_endpoint(self):
         requests: list[tuple[str, str, dict]] = []
 

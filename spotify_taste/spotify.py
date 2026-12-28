@@ -1,4 +1,5 @@
 import json
+import re
 import time
 from typing import Any, Callable
 from urllib.error import HTTPError, URLError
@@ -12,6 +13,17 @@ MAX_LIKED_PAGE_SIZE = 50
 MAX_SEARCH_LIMIT = 10  # Spotify Development Mode cap (Feb 2026)
 MAX_PLAYLIST_ADD_BATCH = 100
 MAX_RETRIES = 3
+# Edition markers for live recordings, e.g. "(Live)", " - Live '01", "- Live at Donington".
+# Deliberately narrow so real song titles like "Live Forever" or "Live and Let Die" still count
+# as studio recordings.
+_LIVE_TITLE_RE = re.compile(
+    r"[\(\[][^\)\]]*\blive\b[^\)\]]*[\)\]]|\s[-–—]\s*live\b|\blive\s+(?:at|in|from|on)\b",
+    re.IGNORECASE,
+)
+
+
+def _is_live_title(name: str) -> bool:
+    return bool(_LIVE_TITLE_RE.search(name))
 
 
 def _parse_track(raw: dict[str, Any] | None, added_at: str = "") -> Track | None:
@@ -50,16 +62,24 @@ def _artist_matches(candidate: Track, expected_artist: str) -> bool:
 
 
 def _pick_best_match(candidates: list[Track], title: str, artist: str) -> Track | None:
+    """Pick the best candidate: album version beats live, exact title beats partial."""
     norm_title = normalize_title(title)
     matching_artist = [c for c in candidates if _artist_matches(c, artist)]
-    for candidate in matching_artist:
-        if normalize_title(candidate.name) == norm_title:
-            return candidate
-    for candidate in matching_artist:
+
+    ranked: list[tuple[bool, int, int, Track]] = []
+    for index, candidate in enumerate(matching_artist):
         cand_title = normalize_title(candidate.name)
-        if norm_title and (norm_title in cand_title or cand_title in norm_title):
-            return candidate
-    return None
+        if cand_title == norm_title:
+            title_rank = 0
+        elif norm_title and (norm_title in cand_title or cand_title in norm_title):
+            title_rank = 1
+        else:
+            continue
+        # Index keeps Spotify's relevance order for candidates that tie.
+        ranked.append((_is_live_title(candidate.name), title_rank, index, candidate))
+    if not ranked:
+        return None
+    return min(ranked)[3]
 
 
 class SpotifyClient:
