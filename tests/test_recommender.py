@@ -183,26 +183,28 @@ class RecommenderTest(unittest.TestCase):
         )
         self.assertEqual(len(zero_half_life), 5)
 
-    def test_build_prompt_theme_and_avoid_sections(self):
+    def test_build_prompt_vibe_and_avoid_sections(self):
         liked = [Track(id="1", uri="u1", name="Liked Song", artists=("Liked Artist",))]
         prompt = build_prompt(
             liked,
             3,
-            theme="rainy Sunday",
+            vibe="running",
             avoid_artists=["Bad Artist", "Worse Artist"],
         )
         self.assertIn(
-            "Theme for this run: rainy Sunday. Prefer songs fitting this theme.", prompt
+            "Vibe for this run: running. Adjust song choices to fit this vibe "
+            "(activity, mood, or setting) while staying close to the user's taste.",
+            prompt,
         )
         self.assertIn(
             "Avoid these artists - do NOT recommend songs by them: Bad Artist, Worse Artist",
             prompt,
         )
 
-    def test_build_prompt_omits_theme_and_avoid_by_default(self):
+    def test_build_prompt_omits_vibe_and_avoid_by_default(self):
         liked = [Track(id="1", uri="u1", name="Liked Song", artists=("Liked Artist",))]
         prompt = build_prompt(liked, 3)
-        self.assertNotIn("Theme for this run:", prompt)
+        self.assertNotIn("Vibe for this run:", prompt)
         self.assertNotIn("Avoid these artists", prompt)
 
     def test_build_prompt_new_songs_without_excluding_liked_artists(self):

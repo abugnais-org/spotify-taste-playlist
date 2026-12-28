@@ -70,7 +70,8 @@ spotify-taste --count 20 --provider gemini --name "Late Night Finds"
 spotify-taste --provider openai --model gpt-6.2-sol --public
 spotify-taste --provider opencode --model deepseek-v4.1-flash
 spotify-taste --max-liked-in-prompt 300
-spotify-taste --seed 42 --theme "rainy Sunday soul" --avoid "Bad Artist" --temperature 0.7
+spotify-taste --seed 42 --vibe "road trip" --avoid "Bad Artist" --temperature 0.7
+spotify-taste --vibe "gym workout"   # also: running, chilling, etc.
 spotify-taste --half-life-days 180 --max-per-artist 3   # stronger recency bias, tighter artist cap
 spotify-taste --allow-repeats   # include tracks from earlier generated playlists
 spotify-taste --no-browser   # print auth URL instead of opening browser
@@ -82,7 +83,7 @@ spotify-taste --logout       # remove cached token (~/.config/spotify-taste-play
 - Runs are recorded in a local SQLite database (`SPOTIFY_DB_PATH`, default above). Tracks from playlists that were actually created are excluded from future runs; use `--allow-repeats` to include them again. Dry runs are recorded but never exclude tracks.
 - Positive Spotify search resolutions are cached in the same database, so repeated suggestions don't re-hit `GET /v1/search`.
 - LLM calls retry HTTP 429/503 responses with 1s/2s/4s backoff. Each round asks for the missing tracks plus an overfetch buffer of 30 (capped at 50 per round), so filtering duplicates rarely leaves the list short.
-- `--seed` makes the liked-song sampling reproducible (the LLM's own output still varies), `--temperature` (0–2, default 0.9) controls randomness, `--theme` steers the prompt, and repeatable `--avoid ARTIST` both steers the prompt and hard-filters that artist.
+- `--seed` makes the liked-song sampling reproducible (the LLM's own output still varies), `--temperature` (0–2, default 0.9) controls randomness, `--vibe TEXT` (e.g. running, chilling, gym workout, road trip) tells the model to adapt recommendations to that activity/mood/setting (`--theme` is accepted as an alias), and repeatable `--avoid ARTIST` both steers the prompt and hard-filters that artist.
 - The prompt sample is recency-weighted by when each song was liked (default 365-day half-life; `--half-life-days 0` disables recency weighting) and softly capped per primary artist (`--max-per-artist`, default `0` = auto: at least 3, otherwise 2% of the sample). A fill pass guarantees the sample still reaches `--max-liked-in-prompt`.
 
 ## Run artifacts

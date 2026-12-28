@@ -220,7 +220,7 @@ class CliTest(unittest.TestCase):
             [
                 "--count", "1", "--name", "My Finds",
                 "--seed", "7", "--temperature", "0.5",
-                "--theme", "rainy Sunday", "--avoid", "Bad Artist",
+                "--vibe", "running", "--avoid", "Bad Artist",
             ]
         )
 
@@ -233,8 +233,24 @@ class CliTest(unittest.TestCase):
         )
         self.assertEqual(kwargs["seed"], 7)
         self.assertEqual(kwargs["temperature"], 0.5)
-        self.assertEqual(kwargs["theme"], "rainy Sunday")
+        self.assertEqual(kwargs["vibe"], "running")
         self.assertEqual(kwargs["avoid_artists"], ["Bad Artist"])
+
+    def test_theme_alias_sets_vibe(self):
+        code, mock_gen, _, _, _, _ = self._invoke_cli(
+            ["--count", "1", "--name", "My Finds", "--theme", "road trip"]
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(mock_gen.call_args.kwargs["vibe"], "road trip")
+
+    def test_vibe_reaches_artifacts_metadata(self):
+        code, _, _, _, _, _ = self._invoke_cli(
+            ["--count", "1", "--dry-run", "--vibe", "gym workout"]
+        )
+        self.assertEqual(code, 0)
+        run_dir = next(p for p in self.artifacts_dir.iterdir() if p.is_dir())
+        metadata = json.loads((run_dir / "metadata.json").read_text())
+        self.assertEqual(metadata["vibe"], "gym workout")
 
     def test_allow_repeats_skips_history_exclusions(self):
         rec = Track(id="r1", uri="spotify:track:r1", name="New Song", artists=("New Art",))

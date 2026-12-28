@@ -111,7 +111,7 @@ def build_prompt(
     excluded_suggestions: list[Suggestion] | None = None,
     max_liked_in_prompt: int = 250,
     rng: random.Random | None = None,
-    theme: str | None = None,
+    vibe: str | None = None,
     avoid_artists: Sequence[str] | None = None,
     half_life_days: float = 365.0,
     max_per_artist: int = 0,
@@ -127,8 +127,11 @@ def build_prompt(
     )
     liked_lines = "\n".join(f"- {t.display()}" for t in sampled)
 
-    theme_section = (
-        f"Theme for this run: {theme}. Prefer songs fitting this theme.\n\n" if theme else ""
+    vibe_section = (
+        f"Vibe for this run: {vibe}. Adjust song choices to fit this vibe "
+        "(activity, mood, or setting) while staying close to the user's taste.\n\n"
+        if vibe
+        else ""
     )
     avoid_section = (
         "Avoid these artists - do NOT recommend songs by them: "
@@ -157,7 +160,7 @@ def build_prompt(
         "- Give the playlist a short, catchy name in playlist_name that fits the recommended songs (do not include a date).\n"
         "- Use exact official song titles and primary artist names so Spotify search finds them.\n"
         "- Return JSON only, with no markdown fences or extra prose.\n\n"
-        f"{theme_section}{avoid_section}"
+        f"{vibe_section}{avoid_section}"
         f"Top liked artists (from {len(liked_tracks)} total liked songs): {top_artists}\n\n"
         f"Liked Songs sample ({len(sampled)} of {len(liked_tracks)}):\n"
         f"{liked_lines}"
@@ -403,7 +406,7 @@ def generate_unique_tracks(
     on_status: Callable[[str], None] | None = None,
     seed: int | None = None,
     temperature: float = 0.9,
-    theme: str | None = None,
+    vibe: str | None = None,
     avoid_artists: Sequence[str] | None = None,
     excluded_track_ids: set[str] | None = None,
     excluded_dedup_keys: set[tuple[str, str]] | None = None,
@@ -445,7 +448,7 @@ def generate_unique_tracks(
             excluded_suggestions=tried_suggestions or None,
             max_liked_in_prompt=max_liked_in_prompt,
             rng=rng,
-            theme=theme,
+            vibe=vibe,
             avoid_artists=avoid_artists,
             half_life_days=half_life_days,
             max_per_artist=max_per_artist,

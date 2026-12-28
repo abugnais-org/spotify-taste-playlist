@@ -117,9 +117,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="LLM temperature between 0 and 2 (default: 0.9).",
     )
     parser.add_argument(
+        "--vibe",
         "--theme",
+        dest="vibe",
         default=None,
-        help="Optional theme/vibe to steer recommendations toward.",
+        help=(
+            "Optional vibe/activity for this playlist (e.g. running, chilling, gym, "
+            "road trip); steers recommendations toward it."
+        ),
     )
     parser.add_argument(
         "--avoid",
@@ -172,7 +177,7 @@ def _run_metadata(
         "model": model,
         "seed": args.seed,
         "temperature": args.temperature,
-        "theme": args.theme,
+        "vibe": args.vibe,
         "avoid": args.avoid,
         "count": args.count,
         "max_liked_in_prompt": args.max_liked_in_prompt,
@@ -309,7 +314,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             on_status=print,
             seed=args.seed,
             temperature=args.temperature,
-            theme=args.theme,
+            vibe=args.vibe,
             avoid_artists=args.avoid,
             excluded_track_ids=excluded_track_ids,
             excluded_dedup_keys=excluded_dedup_keys,
@@ -370,7 +375,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     model=model,
                     seed=args.seed,
                     temperature=args.temperature,
-                    theme=args.theme,
+                    theme=args.vibe,
                     dry_run=True,
                 )
             except (OSError, sqlite3.Error) as exc:
@@ -404,7 +409,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 model=model,
                 seed=args.seed,
                 temperature=args.temperature,
-                theme=args.theme,
+                theme=args.vibe,
                 playlist_id=playlist.id,
                 playlist_name=playlist.name,
                 playlist_url=playlist.url,
