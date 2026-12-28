@@ -10,7 +10,7 @@ from typing import Any, Callable, Protocol, Sequence
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from .models import Suggestion, Track, normalize_text
+from .models import Suggestion, Track, is_live_title, normalize_text
 
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 OPENAI_CHAT_URL = "https://api.openai.com/v1/chat/completions"
@@ -115,7 +115,10 @@ def build_prompt(
     avoid_artists: Sequence[str] | None = None,
     half_life_days: float = 365.0,
     max_per_artist: int = 0,
+    new_artist_ratio: float = 0.5,
 ) -> str:
+    known_pct = round((1.0 - new_artist_ratio) * 100)
+    new_pct = round(new_artist_ratio * 100)
     artist_counts = Counter(t.primary_artist for t in liked_tracks if t.primary_artist)
     top_artists = ", ".join(f"{name} ({n})" for name, n in artist_counts.most_common(25))
     sampled = sample_tracks(
@@ -152,13 +155,14 @@ def build_prompt(
         "You are an expert music curator. Analyze the user's Spotify Liked Songs below "
         "and recommend REAL songs that exist on Spotify and closely match their taste "
         "(mood, genre, era, production style, and vocal feel).\n\n"
-        f"Return a JSON object with a creative playlist name and EXACTLY {count} songs matching this schema:\n"
-        '{"playlist_name": "Short catchy playlist name", "recommendations": [{"title": "Song Title", "artist": "Primary Artist", "reason": "short 5-12 word reason"}]}\n\n'
+        f"Return a JSON object with a creative playlist name, a one-sentence playlist description, and EXACTLY {count} songs matching this schema:\n"
+        '{"playlist_name": "Short catchy playlist name", "playlist_description": "One short sentence describing the playlist", "recommendations": [{"title": "Song Title", "artist": "Primary Artist", "reason": "short 5-12 word reason"}]}\n\n'
         "Rules:\n"
         "- Recommend new songs: do not recommend any song already in Liked Songs (including alternate editions or remasters).\n"
         "- Do not exclude artists because they appear in Liked Songs — only the individual songs are off-limits.\n"
-        "- Balance artists 50/50: aim for about half the songs by artists already in Liked Songs and half by artists NOT in Liked Songs (new artists that fit the user's taste).\n"
+        f"- Artist mix: aim for about {new_pct}% of songs by artists NOT in Liked Songs (new artists that fit the user's taste) and {known_pct}% by artists already in Liked Songs.\n"
         "- Give the playlist a short, catchy name in playlist_name that fits the recommended songs (do not include a date).\n"
+        "- Write a one-sentence playlist_description that captures the playlist's sound or mood (do not include a date).\n"
         "- Use exact official song titles and primary artist names so Spotify search finds them.\n"
         "- Return JSON only, with no markdown fences or extra prose.\n\n"
         f"{vibe_section}{avoid_section}"
@@ -169,8 +173,10 @@ def build_prompt(
     )
 
 
-def parse_recommendations(raw_text: str) -> tuple[list[Suggestion], str | None]:
-    """Parse LLM JSON output into suggestions plus an optional playlist name."""
+def parse_recommendations(
+    raw_text: str,
+) -> tuple[list[Suggestion], str | None, str | None]:
+    """Parse LLM JSON output into suggestions, optional name, and optional description."""
     cleaned = raw_text.strip()
     cleaned = _CODE_FENCE_RE.sub("", cleaned).strip()
     try:
@@ -186,6 +192,7 @@ def parse_recommendations(raw_text: str) -> tuple[list[Suggestion], str | None]:
 
     items: Any
     playlist_name: str | None = None
+    playlist_description: str | None = None
     if isinstance(parsed, list):
         items = parsed
     elif isinstance(parsed, dict):
@@ -194,6 +201,10 @@ def parse_recommendations(raw_text: str) -> tuple[list[Suggestion], str | None]:
         if isinstance(raw_name, str):
             cleaned_name = " ".join(raw_name.strip().strip("\"'").split())
             playlist_name = cleaned_name[:80] or None
+        raw_description = parsed.get("playlist_description")
+        if isinstance(raw_description, str):
+            cleaned_description = " ".join(raw_description.strip().split())
+            playlist_description = cleaned_description[:300] or None
     else:
         items = None
 
@@ -215,7 +226,7 @@ def parse_recommendations(raw_text: str) -> tuple[list[Suggestion], str | None]:
             continue
         seen.add(suggestion.dedup_key)
         suggestions.append(suggestion)
-    return suggestions, playlist_name
+    return suggestions, playlist_name, playlist_description
 
 
 def parse_suggestions(raw_text: str) -> list[Suggestion]:
@@ -376,7 +387,7 @@ def request_suggestions(
     model: str,
     opener: Callable[..., Any] = urlopen,
     temperature: float = 0.9,
-) -> tuple[list[Suggestion], str | None]:
+) -> tuple[list[Suggestion], str | None, str | None]:
     if provider == "gemini":
         raw_text = call_gemini(
             prompt, api_key=api_key, model=model, opener=opener, temperature=temperature
@@ -414,15 +425,23 @@ def generate_unique_tracks(
     half_life_days: float = 365.0,
     max_per_artist: int = 0,
     on_round: Callable[[dict], None] | None = None,
-) -> tuple[list[Track], dict[str, str], str | None]:
+    new_artist_ratio: float = 0.5,
+    exclude_live: bool = False,
+    exclude_explicit: bool = False,
+    min_year: int | None = None,
+    max_year: int | None = None,
+    max_track_minutes: float | None = None,
+) -> tuple[list[Track], dict[str, str], str | None, str | None]:
     """Ask the LLM for recommendations and resolve target_count tracks not in liked_tracks.
 
-    Returns (selected_tracks, reasons_by_track_id, suggested_playlist_name).
+    Returns (selected_tracks, reasons_by_track_id, suggested_playlist_name,
+    suggested_playlist_description).
     """
     liked_ids = {t.id for t in liked_tracks}
     liked_keys = {t.dedup_key for t in liked_tracks}
     liked_artists = {normalize_text(a) for t in liked_tracks for a in t.artists if a}
-    known_quota = (target_count + 1) // 2
+    new_quota = int(target_count * new_artist_ratio + 1e-9)
+    known_quota = target_count - new_quota
     known_selected = 0
     rng = random.Random(seed) if seed is not None else None
     avoid_norm = {normalize_text(a) for a in avoid_artists or ()}
@@ -436,6 +455,7 @@ def generate_unique_tracks(
     tried_suggestions: list[Suggestion] = []
     tried_keys: set[tuple[str, str]] = set()
     playlist_name: str | None = None
+    playlist_description: str | None = None
 
     for round_num in range(1, MAX_ROUNDS + 1):
         remaining = target_count - len(selected)
@@ -456,16 +476,23 @@ def generate_unique_tracks(
             avoid_artists=avoid_artists,
             half_life_days=half_life_days,
             max_per_artist=max_per_artist,
+            new_artist_ratio=new_artist_ratio,
         )
         response = suggest_fn(
             prompt, provider=provider, api_key=api_key, model=model, temperature=temperature
         )
+        suggested_description = None
         if isinstance(response, tuple):
-            suggestions, suggested_name = response
+            if len(response) == 3:
+                suggestions, suggested_name, suggested_description = response
+            else:
+                suggestions, suggested_name = response
         else:
             suggestions, suggested_name = response, None
         if playlist_name is None and suggested_name:
             playlist_name = suggested_name
+        if playlist_description is None and suggested_description:
+            playlist_description = suggested_description
 
         outcomes: list[dict] = []
         for suggestion in suggestions:
@@ -511,6 +538,35 @@ def generate_unique_tracks(
                 entry["outcome"] = "excluded_after_resolution"
                 continue
 
+            filter_reason = None
+            if exclude_live and is_live_title(track.name):
+                filter_reason = "live recording"
+            elif exclude_explicit and track.explicit:
+                filter_reason = "explicit lyrics"
+            elif (
+                min_year is not None
+                and track.release_year is not None
+                and track.release_year < min_year
+            ):
+                filter_reason = f"released {track.release_year} (before {min_year})"
+            elif (
+                max_year is not None
+                and track.release_year is not None
+                and track.release_year > max_year
+            ):
+                filter_reason = f"released {track.release_year} (after {max_year})"
+            elif (
+                max_track_minutes is not None
+                and track.duration_ms is not None
+                and track.duration_ms > max_track_minutes * 60_000
+            ):
+                minutes = track.duration_ms / 60_000
+                filter_reason = f"length {minutes:.1f}m exceeds {max_track_minutes:g}m"
+            if filter_reason:
+                entry["outcome"] = "filtered"
+                entry["detail"] = filter_reason
+                continue
+
             is_known_artist = any(
                 normalize_text(a) in liked_artists for a in track.artists
             )
@@ -533,4 +589,4 @@ def generate_unique_tracks(
         if on_status:
             on_status(f"Matched {len(selected)}/{target_count} unique Spotify tracks so far.")
 
-    return selected, reasons, playlist_name
+    return selected, reasons, playlist_name, playlist_description

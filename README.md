@@ -62,7 +62,7 @@ Create a private playlist of 20 new songs matching your taste:
 spotify-taste
 ```
 
-By default the same LLM response that returns the recommendations also includes a suggested playlist name, and today's date is appended (e.g. `Late Night Soul (2026-12-28)`). Pass `--name "My Name"` to use an exact name without a date instead. Dry runs also print the proposed name (as `Playlist name: ...`) without creating a playlist.
+By default the same LLM response that returns the recommendations also includes a suggested playlist name and a one-sentence description; today's date is appended to the name (e.g. `Late Night Soul (2026-12-28)`). Pass `--name "My Name"` to use an exact name without a date, or `--description "..."` to override the AI description. Dry runs print the proposed name and description without creating a playlist.
 
 Common flags:
 ```bash
@@ -73,6 +73,9 @@ spotify-taste --max-liked-in-prompt 300
 spotify-taste --seed 42 --vibe "road trip" --avoid "Bad Artist" --temperature 0.7
 spotify-taste --vibe "gym workout"   # also: running, chilling, etc.
 spotify-taste --half-life-days 180 --max-per-artist 3   # stronger recency bias, tighter artist cap
+spotify-taste --new-artist-ratio 0.7   # more discovery: ~70% from artists not in Liked Songs
+spotify-taste --exclude-live --clean --min-year 1990 --max-year 2020 --max-track-minutes 6
+spotify-taste --import-playlist "https://open.spotify.com/playlist/<id>"   # skip its tracks in future runs
 spotify-taste --allow-repeats   # include tracks from earlier generated playlists
 spotify-taste --no-browser   # print auth URL instead of opening browser
 spotify-taste --logout       # remove cached token (~/.config/spotify-taste-playlist/token.json)
@@ -84,7 +87,9 @@ spotify-taste --logout       # remove cached token (~/.config/spotify-taste-play
 - Positive Spotify search resolutions are cached in the same database, so repeated suggestions don't re-hit `GET /v1/search`.
 - LLM calls retry HTTP 429/503 responses with 1s/2s/4s backoff. Each round asks for the missing tracks plus an overfetch buffer of 30 (capped at 50 per round), so filtering duplicates rarely leaves the list short.
 - `--seed` makes the liked-song sampling reproducible (the LLM's own output still varies), `--temperature` (0–2, default 0.9) controls randomness, `--vibe TEXT` (e.g. running, chilling, gym workout, road trip) tells the model to adapt recommendations to that activity/mood/setting (`--theme` is accepted as an alias), and repeatable `--avoid ARTIST` both steers the prompt and hard-filters that artist.
-- Recommendations are balanced 50/50 between artists already in your Liked Songs and artists not in your Liked Songs; selection caps known-artist tracks at half the playlist so a 20-song run includes at least 10 tracks from new artists when available.
+- Recommendations are balanced between artists already in your Liked Songs and artists not in your Liked Songs; the default `--new-artist-ratio 0.5` targets half from new artists (a 20-song run gets at least 10) and selection caps known-artist tracks at the complement. Tune with `--new-artist-ratio` between 0 and 1.
+- Optional filters applied after Spotify resolution: `--exclude-live` (drops live recordings), `--no-explicit` / `--clean` (drops explicit lyrics), `--min-year` / `--max-year` (release year), and `--max-track-minutes` (track length). Filtered suggestions are recorded as `filtered` with a `detail` reason.
+- `--import-playlist URL_OR_ID` (repeatable) records an existing playlist's tracks in history so they aren't recommended again. Reading playlists needs the `playlist-read-private` scope; if your cached token predates it, run `--logout` once and re-authorize.
 - The prompt sample is recency-weighted by when each song was liked (default 365-day half-life; `--half-life-days 0` disables recency weighting) and softly capped per primary artist (`--max-per-artist`, default `0` = auto: at least 3, otherwise 2% of the sample). A fill pass guarantees the sample still reaches `--max-liked-in-prompt`.
 
 ## Run artifacts
@@ -92,8 +97,8 @@ spotify-taste --logout       # remove cached token (~/.config/spotify-taste-play
 Every run saves its exact inputs and outcomes under `~/.config/spotify-taste-playlist/runs/<timestamp>-<pid>/` (override with `--artifacts-dir PATH` or `SPOTIFY_ARTIFACTS_DIR`, disable with `--no-artifacts`):
 
 - `prompts/round-N.txt` — the exact prompt sent to the LLM for each round.
-- `suggestions.json` — every suggestion per round with its outcome (`selected`, `liked`, `history`, `already_tried`, `avoided`, `not_on_spotify`, `excluded_after_resolution`, `known_artist_quota`, `over_target`).
-- `metadata.json` — flags, provider/model, liked count, `planned_playlist_name`, and created playlist id/name/url (or `dry_run`).
+- `suggestions.json` — every suggestion per round with its outcome (`selected`, `liked`, `history`, `already_tried`, `avoided`, `not_on_spotify`, `excluded_after_resolution`, `filtered`, `known_artist_quota`, `over_target`); filtered entries include a `detail` reason.
+- `metadata.json` — flags, provider/model, liked count, `planned_playlist_name`, `planned_playlist_description`, and created playlist id/name/url (or `dry_run`).
 
 Artifacts contain your Liked Songs titles/artists but never API keys or tokens.
 

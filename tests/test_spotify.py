@@ -4,7 +4,7 @@ from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlparse
 
 from spotify_taste.models import Track
-from spotify_taste.spotify import SpotifyClient
+from spotify_taste.spotify import SpotifyClient, _parse_track, extract_playlist_id
 
 
 class _FakeResponse:
@@ -133,6 +133,62 @@ class SpotifyClientTest(unittest.TestCase):
         self.assertIsNotNone(found)
         assert found is not None
         self.assertEqual(found.id, "album")
+
+    def test_parse_track_keeps_filter_metadata(self):
+        raw = _raw_track("1", "Song", "Artist")
+        raw["explicit"] = True
+        raw["duration_ms"] = 240_000
+        raw["album"]["release_date"] = "1999-05-01"
+        track = _parse_track(raw)
+        self.assertIsNotNone(track)
+        assert track is not None
+        self.assertTrue(track.explicit)
+        self.assertEqual(track.release_year, 1999)
+        self.assertEqual(track.duration_ms, 240_000)
+
+    def test_parse_track_missing_metadata_defaults(self):
+        track = _parse_track(_raw_track("1", "Song", "Artist"))
+        self.assertIsNotNone(track)
+        assert track is not None
+        self.assertFalse(track.explicit)
+        self.assertIsNone(track.release_year)
+        self.assertIsNone(track.duration_ms)
+
+    def test_extract_playlist_id(self):
+        self.assertEqual(
+            extract_playlist_id("https://open.spotify.com/playlist/abc123XYZ?si=q"),
+            "abc123XYZ",
+        )
+        self.assertEqual(extract_playlist_id("spotify:playlist:abc123XYZ"), "abc123XYZ")
+        self.assertEqual(extract_playlist_id("abc123XYZ"), "abc123XYZ")
+        with self.assertRaises(RuntimeError):
+            extract_playlist_id("not a playlist url!")
+
+    def test_get_playlist_tracks_reads_name_and_paginates(self):
+        def fake_open(req, timeout=30):
+            if "/items" in req.full_url:
+                if "offset=100" in req.full_url:
+                    return _FakeResponse(
+                        {
+                            "items": [{"item": _raw_track("2", "Second", "Artist 2")}],
+                            "next": None,
+                        }
+                    )
+                return _FakeResponse(
+                    {
+                        "items": [
+                            {"item": _raw_track("1", "First", "Artist 1")},
+                            {"item": None},
+                        ],
+                        "next": "https://api.spotify.com/v1/playlists/pl123/items?limit=100&offset=100",
+                    }
+                )
+            return _FakeResponse({"name": "Old Mix"})
+
+        client = SpotifyClient("tok", opener=fake_open)
+        name, tracks = client.get_playlist_tracks("pl123")
+        self.assertEqual(name, "Old Mix")
+        self.assertEqual([t.id for t in tracks], ["1", "2"])
 
     def test_build_playlist_uses_me_playlists_and_items_endpoint(self):
         requests: list[tuple[str, str, dict]] = []

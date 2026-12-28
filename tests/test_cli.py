@@ -32,7 +32,13 @@ class CliTest(unittest.TestCase):
             db_path=db_path or self.db_path,
         )
 
-    def _invoke_cli(self, argv, db_path: Path | None = None, generated_name="Test Playlist"):
+    def _invoke_cli(
+        self,
+        argv,
+        db_path: Path | None = None,
+        generated_name="Test Playlist",
+        generated_description="Test description",
+    ):
         fake_cfg = self._fake_config(db_path)
         liked = [Track(id="l1", uri="spotify:track:l1", name="Liked", artists=("Art",))]
         rec = Track(id="r1", uri="spotify:track:r1", name="New Song", artists=("New Art",))
@@ -61,7 +67,7 @@ class CliTest(unittest.TestCase):
                         ],
                     }
                 )
-            return [rec], {}, generated_name
+            return [rec], {}, generated_name, generated_description
 
         with (
             patch.object(cli.AppConfig, "from_env", return_value=fake_cfg),
@@ -113,6 +119,95 @@ class CliTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("--max-per-artist", stderr.getvalue())
 
+    def test_new_artist_ratio_out_of_range_returns_error(self):
+        with patch("sys.stderr", new=io.StringIO()) as stderr:
+            code = cli.main(["--new-artist-ratio", "1.5"])
+        self.assertEqual(code, 1)
+        self.assertIn("--new-artist-ratio", stderr.getvalue())
+
+    def test_min_year_after_max_year_returns_error(self):
+        with patch("sys.stderr", new=io.StringIO()) as stderr:
+            code = cli.main(["--min-year", "2020", "--max-year", "1990"])
+        self.assertEqual(code, 1)
+        self.assertIn("--min-year", stderr.getvalue())
+
+    def test_max_track_minutes_nonpositive_returns_error(self):
+        with patch("sys.stderr", new=io.StringIO()) as stderr:
+            code = cli.main(["--max-track-minutes", "0"])
+        self.assertEqual(code, 1)
+        self.assertIn("--max-track-minutes", stderr.getvalue())
+
+    def test_quick_win_flags_reach_generation(self):
+        code, mock_gen, _, _, _, _ = self._invoke_cli(
+            [
+                "--count", "1", "--name", "My Finds",
+                "--new-artist-ratio", "0.7", "--exclude-live", "--clean",
+                "--min-year", "1990", "--max-year", "2020",
+                "--max-track-minutes", "6",
+            ]
+        )
+        self.assertEqual(code, 0)
+        kwargs = mock_gen.call_args.kwargs
+        self.assertEqual(kwargs["new_artist_ratio"], 0.7)
+        self.assertTrue(kwargs["exclude_live"])
+        self.assertTrue(kwargs["exclude_explicit"])
+        self.assertEqual(kwargs["min_year"], 1990)
+        self.assertEqual(kwargs["max_year"], 2020)
+        self.assertEqual(kwargs["max_track_minutes"], 6.0)
+
+    def test_ai_description_used_by_default(self):
+        code, _, mock_build, _, _, _ = self._invoke_cli(
+            ["--count", "1"], generated_description="Warm soul and sharp boom-bap."
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            mock_build.call_args.kwargs["description"], "Warm soul and sharp boom-bap."
+        )
+
+    def test_explicit_description_overrides_ai(self):
+        code, _, mock_build, _, _, _ = self._invoke_cli(
+            ["--count", "1", "--description", "My own description."],
+            generated_description="Ignored AI description.",
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            mock_build.call_args.kwargs["description"], "My own description."
+        )
+
+    def test_dry_run_shows_and_records_description(self):
+        code, _, _, stdout, _, _ = self._invoke_cli(
+            ["--count", "1", "--dry-run"], generated_description="Sunny afternoon soul."
+        )
+        self.assertEqual(code, 0)
+        self.assertIn("Playlist description: Sunny afternoon soul.", stdout)
+        run_dir = next(p for p in self.artifacts_dir.iterdir() if p.is_dir())
+        metadata = json.loads((run_dir / "metadata.json").read_text())
+        self.assertEqual(metadata["planned_playlist_description"], "Sunny afternoon soul.")
+
+    def test_import_playlist_records_history_and_excludes_tracks(self):
+        old = Track(id="old1", uri="spotify:track:old1", name="Old Song", artists=("Old Artist",))
+        with patch.object(
+            cli.SpotifyClient, "get_playlist_tracks", return_value=("Old Mix", [old])
+        ) as mock_playlist:
+            code, mock_gen, _, stdout, _, _ = self._invoke_cli(
+                [
+                    "--count", "1", "--dry-run",
+                    "--import-playlist", "https://open.spotify.com/playlist/abc123xyz",
+                ]
+            )
+
+        self.assertEqual(code, 0)
+        mock_playlist.assert_called_once_with("abc123xyz")
+        self.assertIn("Imported 1 tracks", stdout)
+        kwargs = mock_gen.call_args.kwargs
+        self.assertIn("old1", kwargs["excluded_track_ids"])
+        self.assertIn(
+            (normalize_title(old.name), normalize_text(old.primary_artist)),
+            kwargs["excluded_dedup_keys"],
+        )
+        store = TasteStore(self.db_path)
+        self.assertIn("old1", store.excluded_track_ids())
+
     def test_dry_run_skips_playlist_creation(self):
         fake_cfg = self._fake_config()
         liked = [Track(id="l1", uri="spotify:track:l1", name="Liked", artists=("Art",))]
@@ -122,7 +217,7 @@ class CliTest(unittest.TestCase):
             patch.object(cli.AppConfig, "from_env", return_value=fake_cfg),
             patch.object(cli, "get_access_token", return_value="tok"),
             patch.object(cli.SpotifyClient, "get_all_liked_tracks", return_value=liked),
-            patch.object(cli, "generate_unique_tracks", return_value=([rec], {"r1": "fits mood"}, "Test Playlist")),
+            patch.object(cli, "generate_unique_tracks", return_value=([rec], {"r1": "fits mood"}, "Test Playlist", "Test description")),
             patch.object(cli.SpotifyClient, "build_playlist") as mock_build,
             patch("sys.stdout", new=io.StringIO()) as stdout,
         ):
@@ -148,7 +243,7 @@ class CliTest(unittest.TestCase):
             patch.object(cli.AppConfig, "from_env", return_value=fake_cfg),
             patch.object(cli, "get_access_token", return_value="tok"),
             patch.object(cli.SpotifyClient, "get_all_liked_tracks", return_value=liked),
-            patch.object(cli, "generate_unique_tracks", return_value=([rec], {}, None)),
+            patch.object(cli, "generate_unique_tracks", return_value=([rec], {}, None, None)),
             patch.object(cli.SpotifyClient, "build_playlist", return_value=created) as mock_build,
             patch("sys.stdout", new=io.StringIO()) as stdout,
         ):

@@ -6,24 +6,24 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-from .models import Playlist, Track, normalize_text, normalize_title
+from .models import Playlist, Track, is_live_title, normalize_text, normalize_title
 
 API_BASE = "https://api.spotify.com/v1"
 MAX_LIKED_PAGE_SIZE = 50
 MAX_SEARCH_LIMIT = 10  # Spotify Development Mode cap (Feb 2026)
 MAX_PLAYLIST_ADD_BATCH = 100
 MAX_RETRIES = 3
-# Edition markers for live recordings, e.g. "(Live)", " - Live '01", "- Live at Donington".
-# Deliberately narrow so real song titles like "Live Forever" or "Live and Let Die" still count
-# as studio recordings.
-_LIVE_TITLE_RE = re.compile(
-    r"[\(\[][^\)\]]*\blive\b[^\)\]]*[\)\]]|\s[-–—]\s*live\b|\blive\s+(?:at|in|from|on)\b",
-    re.IGNORECASE,
-)
 
 
-def _is_live_title(name: str) -> bool:
-    return bool(_LIVE_TITLE_RE.search(name))
+def extract_playlist_id(value: str) -> str:
+    """Accept a Spotify playlist URL/URI or bare ID and return the playlist ID."""
+    raw = value.strip()
+    match = re.search(r"(?:playlist[/:])([A-Za-z0-9]+)", raw)
+    if match:
+        return match.group(1)
+    if re.fullmatch(r"[A-Za-z0-9]+", raw):
+        return raw
+    raise RuntimeError(f"Invalid Spotify playlist URL or ID: {value!r}")
 
 
 def _parse_track(raw: dict[str, Any] | None, added_at: str = "") -> Track | None:
@@ -39,6 +39,14 @@ def _parse_track(raw: dict[str, Any] | None, added_at: str = "") -> Track | None
     )
     album_obj = raw.get("album") or {}
     external_urls = raw.get("external_urls") or {}
+    release_date = str(album_obj.get("release_date") or "")
+    release_year = int(release_date[:4]) if release_date[:4].isdigit() else None
+    duration_raw = raw.get("duration_ms")
+    duration_ms = (
+        int(duration_raw)
+        if isinstance(duration_raw, (int, float)) and not isinstance(duration_raw, bool)
+        else None
+    )
     return Track(
         id=str(track_id),
         uri=str(uri),
@@ -47,6 +55,9 @@ def _parse_track(raw: dict[str, Any] | None, added_at: str = "") -> Track | None
         album=str(album_obj.get("name", "")),
         url=str(external_urls.get("spotify", "")),
         added_at=added_at,
+        explicit=bool(raw.get("explicit")),
+        release_year=release_year,
+        duration_ms=duration_ms,
     )
 
 
@@ -76,7 +87,7 @@ def _pick_best_match(candidates: list[Track], title: str, artist: str) -> Track 
         else:
             continue
         # Index keeps Spotify's relevance order for candidates that tie.
-        ranked.append((_is_live_title(candidate.name), title_rank, index, candidate))
+        ranked.append((is_live_title(candidate.name), title_rank, index, candidate))
     if not ranked:
         return None
     return min(ranked)[3]
@@ -162,6 +173,23 @@ class SpotifyClient:
                     tracks.append(parsed)
             next_url = page.get("next")
         return tracks
+
+    def get_playlist_tracks(self, playlist_id: str) -> tuple[str, list[Track]]:
+        """Fetch a playlist's name and every track in it (for history import)."""
+        meta = self._request("GET", f"/playlists/{playlist_id}")
+        name = str(meta.get("name") or playlist_id)
+        tracks: list[Track] = []
+        next_url: str | None = f"{API_BASE}/playlists/{playlist_id}/items?limit=100"
+        while next_url:
+            page = self._request("GET", next_url)
+            for raw_item in page.get("items", []):
+                if not isinstance(raw_item, dict):
+                    continue
+                parsed = _parse_track(raw_item.get("item") or raw_item.get("track"))
+                if parsed is not None:
+                    tracks.append(parsed)
+            next_url = page.get("next")
+        return name, tracks
 
     def search_track(self, title: str, artist: str, limit: int = 5) -> Track | None:
         """Search Spotify for a specific song, respecting the limit<=10 API cap."""

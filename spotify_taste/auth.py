@@ -14,7 +14,12 @@ import webbrowser
 
 AUTHORIZE_URL = "https://accounts.spotify.com/authorize"
 TOKEN_URL = "https://accounts.spotify.com/api/token"
-SCOPES = ("user-library-read", "playlist-modify-private", "playlist-modify-public")
+SCOPES = (
+    "user-library-read",
+    "playlist-read-private",
+    "playlist-modify-private",
+    "playlist-modify-public",
+)
 EXPIRY_BUFFER_SECONDS = 60
 
 

@@ -11,7 +11,7 @@ from .auth import clear_token, get_access_token
 from .config import AppConfig, DEFAULT_TOKEN_PATH, load_dotenv
 from .models import Track
 from .recommender import generate_unique_tracks
-from .spotify import SpotifyClient
+from .spotify import SpotifyClient, extract_playlist_id
 from .store import TasteStore
 
 
@@ -133,6 +133,52 @@ def build_parser() -> argparse.ArgumentParser:
         help="Artist to avoid recommending (repeatable).",
     )
     parser.add_argument(
+        "--new-artist-ratio",
+        type=float,
+        default=0.5,
+        help="Target share of tracks by artists not in Liked Songs, 0–1 (default: 0.5).",
+    )
+    parser.add_argument(
+        "--exclude-live",
+        action="store_true",
+        help="Exclude live recordings from the playlist.",
+    )
+    parser.add_argument(
+        "--no-explicit",
+        "--clean",
+        dest="no_explicit",
+        action="store_true",
+        help="Exclude tracks with explicit lyrics (alias: --clean).",
+    )
+    parser.add_argument(
+        "--min-year",
+        type=int,
+        default=None,
+        help="Only include tracks released in or after this year.",
+    )
+    parser.add_argument(
+        "--max-year",
+        type=int,
+        default=None,
+        help="Only include tracks released in or before this year.",
+    )
+    parser.add_argument(
+        "--max-track-minutes",
+        type=float,
+        default=None,
+        help="Exclude tracks longer than this many minutes.",
+    )
+    parser.add_argument(
+        "--import-playlist",
+        action="append",
+        default=None,
+        metavar="URL_OR_ID",
+        help=(
+            "Import a playlist's tracks into history so they're not recommended again "
+            "(repeatable; needs playlist-read-private, so run --logout once after upgrading)."
+        ),
+    )
+    parser.add_argument(
         "--no-artifacts",
         action="store_true",
         help="Do not write per-run prompt/suggestion artifacts.",
@@ -171,6 +217,7 @@ def _run_metadata(
     liked_count: int,
     playlist=None,
     planned_playlist_name: str | None = None,
+    planned_playlist_description: str | None = None,
 ) -> dict:
     return {
         "provider": provider,
@@ -183,10 +230,18 @@ def _run_metadata(
         "max_liked_in_prompt": args.max_liked_in_prompt,
         "half_life_days": args.half_life_days,
         "max_per_artist": args.max_per_artist,
+        "new_artist_ratio": args.new_artist_ratio,
+        "exclude_live": args.exclude_live,
+        "no_explicit": args.no_explicit,
+        "min_year": args.min_year,
+        "max_year": args.max_year,
+        "max_track_minutes": args.max_track_minutes,
+        "imported_playlists": args.import_playlist,
         "dry_run": args.dry_run,
         "allow_repeats": args.allow_repeats,
         "liked_count": liked_count,
         "planned_playlist_name": planned_playlist_name,
+        "planned_playlist_description": planned_playlist_description,
         "playlist_id": playlist.id if playlist is not None else None,
         "playlist_name": playlist.name if playlist is not None else None,
         "playlist_url": playlist.url if playlist is not None else None,
@@ -229,6 +284,22 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         return 1
 
+    if not 0 <= args.new_artist_ratio <= 1:
+        print("Error: --new-artist-ratio must be between 0 and 1.", file=sys.stderr)
+        return 1
+
+    if (
+        args.min_year is not None
+        and args.max_year is not None
+        and args.min_year > args.max_year
+    ):
+        print("Error: --min-year cannot be greater than --max-year.", file=sys.stderr)
+        return 1
+
+    if args.max_track_minutes is not None and args.max_track_minutes <= 0:
+        print("Error: --max-track-minutes must be greater than 0.", file=sys.stderr)
+        return 1
+
     recorder: RunRecorder | None = None
     if not args.no_artifacts:
         artifacts_base = Path(
@@ -261,6 +332,37 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             return 1
 
+        access_token = get_access_token(
+            client_id=config.spotify_client_id,
+            redirect_uri=config.spotify_redirect_uri,
+            token_path=config.token_path,
+            open_browser=not args.no_browser,
+        )
+        spotify = SpotifyClient(access_token)
+
+        for playlist_spec in args.import_playlist or []:
+            playlist_id = extract_playlist_id(playlist_spec)
+            try:
+                playlist_name, playlist_tracks = spotify.get_playlist_tracks(playlist_id)
+                store.record_created_run(
+                    provider="import",
+                    model="",
+                    seed=None,
+                    temperature=0.0,
+                    theme=None,
+                    playlist_id=playlist_id,
+                    playlist_name=playlist_name,
+                    playlist_url=f"https://open.spotify.com/playlist/{playlist_id}",
+                    tracks=playlist_tracks,
+                )
+            except (OSError, sqlite3.Error) as exc:
+                print(
+                    f"Error: could not import playlist {playlist_id} into history: {exc}",
+                    file=sys.stderr,
+                )
+                return 1
+            print(f"Imported {len(playlist_tracks)} tracks from playlist '{playlist_name}'.")
+
         try:
             if args.allow_repeats:
                 excluded_track_ids: set[str] = set()
@@ -274,14 +376,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 1
-
-        access_token = get_access_token(
-            client_id=config.spotify_client_id,
-            redirect_uri=config.spotify_redirect_uri,
-            token_path=config.token_path,
-            open_browser=not args.no_browser,
-        )
-        spotify = SpotifyClient(access_token)
 
         print("Fetching your Spotify Liked Songs...")
         liked_tracks = spotify.get_all_liked_tracks()
@@ -303,7 +397,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
                 recorder = None
 
-        tracks, reasons, suggested_name = generate_unique_tracks(
+        (
+            tracks,
+            reasons,
+            suggested_name,
+            suggested_description,
+        ) = generate_unique_tracks(
             liked_tracks,
             _CachedSearcher(spotify, store),
             provider=provider,
@@ -321,13 +420,24 @@ def main(argv: Sequence[str] | None = None) -> int:
             half_life_days=args.half_life_days,
             max_per_artist=args.max_per_artist,
             on_round=record_round if recorder is not None else None,
+            new_artist_ratio=args.new_artist_ratio,
+            exclude_live=args.exclude_live,
+            exclude_explicit=args.no_explicit,
+            min_year=args.min_year,
+            max_year=args.max_year,
+            max_track_minutes=args.max_track_minutes,
         )
 
         if not tracks:
             print("Error: could not find any matching new tracks on Spotify.", file=sys.stderr)
             return 1
 
-        def write_metadata(playlist=None, *, planned_playlist_name=None) -> bool:
+        def write_metadata(
+            playlist=None,
+            *,
+            planned_playlist_name=None,
+            planned_playlist_description=None,
+        ) -> bool:
             if recorder is None:
                 return True
             try:
@@ -339,6 +449,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                         liked_count=len(liked_tracks),
                         playlist=playlist,
                         planned_playlist_name=planned_playlist_name,
+                        planned_playlist_description=planned_playlist_description,
                     )
                 )
             except OSError as exc:
@@ -367,6 +478,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             playlist_name = f"{suggested_name} ({date.today().isoformat()})"
         else:
             playlist_name = f"Taste Discovery ({date.today().isoformat()})"
+        playlist_desc = (
+            args.description
+            or suggested_description
+            or f"Generated from {len(liked_tracks)} liked songs using {provider} ({model})."
+        )
 
         if args.dry_run:
             try:
@@ -386,17 +502,17 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
                 return 1
             print(f"\nPlaylist name: {playlist_name}")
+            print(f"Playlist description: {playlist_desc}")
             print("Dry run enabled — no playlist was created.")
-            if not write_metadata(planned_playlist_name=playlist_name):
+            if not write_metadata(
+                planned_playlist_name=playlist_name,
+                planned_playlist_description=playlist_desc,
+            ):
                 return 1
             if recorder is not None:
                 print(f"Artifacts: {recorder.run_dir}")
             return 0
 
-        playlist_desc = (
-            args.description
-            or f"Generated from {len(liked_tracks)} liked songs using {provider} ({model})."
-        )
         playlist = spotify.build_playlist(
             name=playlist_name,
             tracks=tracks,
@@ -426,7 +542,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 1
         print(f"\nCreated playlist: {playlist.name}")
         print(f"URL: {playlist.url}")
-        if not write_metadata(playlist, planned_playlist_name=playlist_name):
+        if not write_metadata(
+            playlist,
+            planned_playlist_name=playlist_name,
+            planned_playlist_description=playlist_desc,
+        ):
             return 1
         if recorder is not None:
             print(f"Artifacts: {recorder.run_dir}")

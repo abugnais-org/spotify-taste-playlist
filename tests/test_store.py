@@ -1,4 +1,5 @@
 import os
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -21,6 +22,9 @@ class TasteStoreTest(unittest.TestCase):
             artists=("The Artist", "Guest"),
             album="Album",
             url="https://open.spotify.com/track/t1",
+            explicit=True,
+            release_year=1999,
+            duration_ms=210_000,
         )
 
     def _record_run(self, dry_run: bool) -> int:
@@ -58,6 +62,33 @@ class TasteStoreTest(unittest.TestCase):
 
         cached = self.store.get_search_cache("Song (Remastered)", "the artist")
         self.assertEqual(cached, self.track)
+
+    def test_old_search_cache_schema_is_migrated_and_cleared(self):
+        path = Path(self._tmp.name) / "old.db"
+        conn = sqlite3.connect(path)
+        conn.executescript(
+            """
+            CREATE TABLE search_cache (
+                norm_title TEXT, norm_artist TEXT, track_id TEXT, uri TEXT,
+                name TEXT, artists_json TEXT, album TEXT, url TEXT,
+                cached_at TEXT, PRIMARY KEY(norm_title, norm_artist)
+            );
+            INSERT INTO search_cache VALUES
+                ('old song', 'old artist', 't9', 'u9', 'Old Song', '["Old Artist"]',
+                 'Album', '', '2026-01-01');
+            PRAGMA user_version = 1;
+            """
+        )
+        conn.close()
+
+        store = TasteStore(path)
+        self.assertIsNone(store.get_search_cache("Old Song", "Old Artist"))
+        conn = sqlite3.connect(path)
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(search_cache)")}
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        conn.close()
+        self.assertTrue({"explicit", "release_year", "duration_ms"} <= columns)
+        self.assertEqual(version, 2)
 
     def test_config_db_path_env_override_expands_user(self):
         with patch.dict(

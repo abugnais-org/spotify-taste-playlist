@@ -11,6 +11,15 @@ _DASH_NOISE_RE = re.compile(
 )
 _FEAT_INLINE_RE = re.compile(r"\s+(?:feat\.?|ft\.?)\s+.*$", re.IGNORECASE)
 _NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
+_LIVE_TITLE_RE = re.compile(
+    r"[\(\[][^\)\]]*\blive\b[^\)\]]*[\)\]]|\s[-–—]\s*live\b|\blive\s+(?:at|in|from|on)\b",
+    re.IGNORECASE,
+)
+
+
+def is_live_title(name: str) -> bool:
+    """True when a title carries an edition marker for a live recording."""
+    return bool(_LIVE_TITLE_RE.search(name))
 
 
 def normalize_text(value: str) -> str:
@@ -35,6 +44,9 @@ class Track:
     album: str = ""
     url: str = ""
     added_at: str = ""
+    explicit: bool = False
+    release_year: int | None = None
+    duration_ms: int | None = None
 
     @property
     def primary_artist(self) -> str:

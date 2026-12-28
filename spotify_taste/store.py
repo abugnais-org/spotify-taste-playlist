@@ -41,11 +41,19 @@ CREATE TABLE IF NOT EXISTS search_cache (
     artists_json TEXT,
     album TEXT,
     url TEXT,
+    explicit INTEGER,
+    release_year INTEGER,
+    duration_ms INTEGER,
     cached_at TEXT,
     PRIMARY KEY(norm_title, norm_artist)
 );
-PRAGMA user_version = 1;
 """
+
+_CACHE_EXTRA_COLUMNS = (
+    ("explicit", "INTEGER"),
+    ("release_year", "INTEGER"),
+    ("duration_ms", "INTEGER"),
+)
 
 
 def _utc_now_iso() -> str:
@@ -61,6 +69,20 @@ class TasteStore:
         with closing(sqlite3.connect(self.path)) as conn:
             with conn:
                 conn.executescript(_SCHEMA)
+                columns = {
+                    row[1] for row in conn.execute("PRAGMA table_info(search_cache)")
+                }
+                migrated = False
+                for name, column_type in _CACHE_EXTRA_COLUMNS:
+                    if name not in columns:
+                        conn.execute(
+                            f"ALTER TABLE search_cache ADD COLUMN {name} {column_type}"
+                        )
+                        migrated = True
+                if migrated:
+                    # Cached rows lack the new metadata; drop them so they're re-resolved.
+                    conn.execute("DELETE FROM search_cache")
+                conn.execute("PRAGMA user_version = 2")
 
     @staticmethod
     def _insert_run(
@@ -217,7 +239,8 @@ class TasteStore:
         with closing(sqlite3.connect(self.path)) as conn:
             row = conn.execute(
                 """
-                SELECT track_id, uri, name, artists_json, album, url
+                SELECT track_id, uri, name, artists_json, album, url,
+                       explicit, release_year, duration_ms
                 FROM search_cache
                 WHERE norm_title = ? AND norm_artist = ?
                 """,
@@ -233,6 +256,9 @@ class TasteStore:
             artists=tuple(str(a) for a in artists),
             album=str(row[4] or ""),
             url=str(row[5] or ""),
+            explicit=bool(row[6]),
+            release_year=int(row[7]) if row[7] is not None else None,
+            duration_ms=int(row[8]) if row[8] is not None else None,
         )
 
     def put_search_cache(self, title: str, artist: str, track: Track) -> None:
@@ -242,8 +268,9 @@ class TasteStore:
                     """
                     INSERT OR REPLACE INTO search_cache (
                         norm_title, norm_artist, track_id, uri, name,
-                        artists_json, album, url, cached_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        artists_json, album, url, explicit, release_year,
+                        duration_ms, cached_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         normalize_title(title),
@@ -254,6 +281,9 @@ class TasteStore:
                         json.dumps(list(track.artists)),
                         track.album,
                         track.url,
+                        int(track.explicit),
+                        track.release_year,
+                        track.duration_ms,
                         _utc_now_iso(),
                     ),
                 )
