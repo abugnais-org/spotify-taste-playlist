@@ -134,9 +134,25 @@ class RecommenderTest(unittest.TestCase):
                     added_at=added_at,
                 )
             )
+        # Newest parsed date is 2024-06-01, so the fallback age is 2023-06-02
+        # (exactly reference - 365 days, accounting for the 2024 leap year).
+        explicit_365_day_old = [
+            Track(
+                id=t.id,
+                uri=t.uri,
+                name=t.name,
+                artists=t.artists,
+                added_at="2023-06-02T00:00:00Z" if i < 10 else t.added_at,
+            )
+            for i, t in enumerate(tracks)
+        ]
         first = sample_tracks(tracks, 5, rng=random.Random(7))
-        second = sample_tracks(tracks, 5, rng=random.Random(7))
-        self.assertEqual([t.id for t in first], [t.id for t in second])
+        equivalent = sample_tracks(explicit_365_day_old, 5, rng=random.Random(7))
+        self.assertEqual(
+            [t.id for t in first],
+            [t.id for t in equivalent],
+            "Missing/garbage added_at must weight exactly like a 365-day-old date",
+        )
         self.assertEqual(len(first), 5)
         self.assertEqual(len({t.id for t in first}), 5)
 
@@ -151,10 +167,18 @@ class RecommenderTest(unittest.TestCase):
             )
             for i in range(100)
         ]
-        first = sample_tracks(tracks, 5, rng=random.Random(42), half_life_days=0)
-        second = sample_tracks(tracks, 5, rng=random.Random(42), half_life_days=0)
-        self.assertEqual([t.id for t in first], [t.id for t in second])
-        self.assertEqual(len(first), 5)
+        undated = [
+            Track(id=t.id, uri=t.uri, name=t.name, artists=t.artists, added_at="")
+            for t in tracks
+        ]
+        zero_half_life = sample_tracks(tracks, 5, rng=random.Random(42), half_life_days=0)
+        no_dates = sample_tracks(undated, 5, rng=random.Random(42))
+        self.assertEqual(
+            [t.id for t in zero_half_life],
+            [t.id for t in no_dates],
+            "half_life_days=0 must sample identically to uniform no-date sampling",
+        )
+        self.assertEqual(len(zero_half_life), 5)
 
     def test_build_prompt_theme_and_avoid_sections(self):
         liked = [Track(id="1", uri="u1", name="Liked Song", artists=("Liked Artist",))]
