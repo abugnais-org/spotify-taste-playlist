@@ -4,7 +4,7 @@ Zero-dependency Python CLI app that:
 
 1. Connects to your Spotify account using **OAuth 2.0 PKCE** (no client secret needed).
 2. Fetches **all** of your Liked Songs (`GET /v1/me/tracks`).
-3. Sends your top artists and a diverse sample of your Liked Songs to **Gemini**, **ChatGPT (OpenAI)**, or **OpenCode Models** to recommend new tracks matching your taste (artists you already like are not excluded — only songs already in your Liked Songs are).
+3. Sends a random sample of your liked artists and a diverse sample of your Liked Songs to **Gemini**, **ChatGPT (OpenAI)**, or **OpenCode Models** to recommend new tracks matching your taste (artists you already like are not excluded — only songs already in your Liked Songs are).
 4. Resolves each suggestion on Spotify (`GET /v1/search`, respecting the Development Mode `limit <= 10` cap), preferring the album version when several editions match (live recordings rank below studio versions), deduplicates against **every** song in your Liked Songs and tracks from earlier generated playlists (by track ID and normalized title/artist, ignoring `(Remastered)`, `(feat. ...)`, etc.), and loops if needed to fill your target count.
 5. Creates a new playlist via `POST /v1/me/playlists` and adds the tracks via `POST /v1/playlists/{id}/items`.
 
@@ -104,6 +104,7 @@ spotify-taste --logout       # remove cached token (~/.config/spotify-taste-play
 - `--bpm-min` / `--bpm-max` steer the model toward a tempo range. Spotify's audio-features endpoint is deprecated, so BPM is a prompt-level estimate, not a hard post-filter.
 - `--import-playlist URL_OR_ID` (repeatable) records an existing playlist's tracks in history so they aren't recommended again. Reading playlists needs the `playlist-read-private` scope; if your cached token predates it, run `--logout` once and re-authorize.
 - The prompt sample is recency-weighted by when each song was liked (default 365-day half-life; `--half-life-days 0` disables recency weighting) and softly capped per primary artist (`--max-per-artist`, default `0` = auto: at least 3, otherwise 2% of the sample). A fill pass guarantees the sample still reaches `--max-liked-in-prompt`.
+- Instead of always showing a ranked top-artist list, each prompt shows a random sample of 25 artists from your Liked Songs (seeded by `--seed` when set). That spreads which artists the model sees across runs rather than anchoring on the same few every time.
 
 ## Run artifacts
 

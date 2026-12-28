@@ -39,6 +39,17 @@ def _parse_added_at(value: str) -> datetime | None:
     return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
 
 
+def sample_artists(
+    tracks: list[Track], max_items: int = 25, rng: random.Random | None = None
+) -> list[str]:
+    """Return a random sample of unique primary artists from the liked tracks."""
+    artists = sorted({t.primary_artist for t in tracks if t.primary_artist})
+    if max_items <= 0 or len(artists) <= max_items:
+        return artists
+    sampler = rng if rng is not None else random
+    return sampler.sample(artists, max_items)
+
+
 def sample_tracks(
     tracks: list[Track],
     max_items: int,
@@ -137,8 +148,8 @@ def build_prompt(
             f"- Tempo: aim for songs at or below roughly {bpm_max} BPM "
             "(use your best tempo estimate).\n"
         )
-    artist_counts = Counter(t.primary_artist for t in liked_tracks if t.primary_artist)
-    top_artists = ", ".join(f"{name} ({n})" for name, n in artist_counts.most_common(25))
+    all_artists = sorted({t.primary_artist for t in liked_tracks if t.primary_artist})
+    sampled_artists = sample_artists(liked_tracks, 25, rng=rng)
     sampled = sample_tracks(
         liked_tracks,
         max_liked_in_prompt,
@@ -185,7 +196,7 @@ def build_prompt(
         "- Use exact official song titles and primary artist names so Spotify search finds them.\n"
         "- Return JSON only, with no markdown fences or extra prose.\n\n"
         f"{vibe_section}{avoid_section}"
-        f"Top liked artists (from {len(liked_tracks)} total liked songs): {top_artists}\n\n"
+        f"Liked artists sample ({len(sampled_artists)} of {len(all_artists)} artists from {len(liked_tracks)} liked songs): {', '.join(sampled_artists)}\n\n"
         f"Liked Songs sample ({len(sampled)} of {len(liked_tracks)}):\n"
         f"{liked_lines}"
         f"{exclude_section}"

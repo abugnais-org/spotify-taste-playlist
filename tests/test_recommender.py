@@ -15,6 +15,7 @@ from spotify_taste.recommender import (
     parse_recommendations,
     parse_suggestions,
     request_suggestions,
+    sample_artists,
     sample_tracks,
 )
 
@@ -313,6 +314,38 @@ class RecommenderTest(unittest.TestCase):
             '"playlist_description": "One short sentence describing the playlist"',
             prompt,
         )
+
+    def test_sample_artists_is_seeded_and_bounded(self):
+        tracks = []
+        for i in range(60):
+            artist = f"Artist {i % 40}"
+            count = 3 if i % 10 == 0 else 1
+            for j in range(count):
+                tracks.append(
+                    Track(
+                        id=f"{i}-{j}",
+                        uri=f"u:{i}-{j}",
+                        name=f"Song {i}-{j}",
+                        artists=(artist,),
+                    )
+                )
+        first = sample_artists(tracks, 10, rng=random.Random(42))
+        second = sample_artists(tracks, 10, rng=random.Random(42))
+        self.assertEqual(first, second)
+        self.assertEqual(len(first), 10)
+        self.assertEqual(len(set(first)), 10)
+        self.assertTrue(all(a.startswith("Artist ") for a in first))
+
+    def test_build_prompt_samples_artists_without_counts_or_ranking(self):
+        tracks = [
+            Track(id="1", uri="u1", name="Liked 1", artists=("Queen",)),
+            Track(id="2", uri="u2", name="Liked 2", artists=("Queen",)),
+            Track(id="3", uri="u3", name="Liked 3", artists=("Fairuz",)),
+        ]
+        prompt = build_prompt(tracks, 3, rng=random.Random(1))
+        self.assertIn("Liked artists sample (2 of 2 artists", prompt)
+        self.assertNotIn("Top liked artists", prompt)
+        self.assertNotIn("Queen (2)", prompt)
 
     def test_build_prompt_requests_balanced_known_and_new_artists(self):
         prompt = build_prompt(
