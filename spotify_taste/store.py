@@ -53,6 +53,20 @@ CREATE TABLE IF NOT EXISTS sample_cache (
     track_ids_json TEXT,
     created_at TEXT
 );
+CREATE TABLE IF NOT EXISTS liked_tracks_cache (
+    position INTEGER PRIMARY KEY,
+    track_id TEXT,
+    uri TEXT,
+    name TEXT,
+    artists_json TEXT,
+    album TEXT,
+    url TEXT,
+    added_at TEXT,
+    explicit INTEGER,
+    release_year INTEGER,
+    duration_ms INTEGER,
+    cached_at TEXT
+);
 """
 
 _CACHE_EXTRA_COLUMNS = (
@@ -104,7 +118,7 @@ class TasteStore:
                             (normalize_title(title), normalize_text(artist), row_id),
                         )
                     conn.execute("DELETE FROM search_cache")
-                conn.execute("PRAGMA user_version = 4")
+                conn.execute("PRAGMA user_version = 5")
         try:
             os.chmod(self.path, 0o600)
         except OSError:
@@ -302,6 +316,80 @@ class TasteStore:
         if not isinstance(values, list):
             return None
         return [str(value) for value in values]
+
+    def get_liked_tracks_cache(self, *, max_age_seconds: float) -> list[Track] | None:
+        with closing(sqlite3.connect(self.path)) as conn:
+            rows = conn.execute(
+                """
+                SELECT track_id, uri, name, artists_json, album, url, added_at,
+                       explicit, release_year, duration_ms, cached_at
+                FROM liked_tracks_cache
+                ORDER BY position
+                """
+            ).fetchall()
+        if not rows:
+            return None
+        try:
+            cached_at = datetime.fromisoformat(str(rows[0][10]))
+        except (TypeError, ValueError):
+            return None
+        if cached_at.tzinfo is None:
+            cached_at = cached_at.replace(tzinfo=timezone.utc)
+        age_seconds = (datetime.now(timezone.utc) - cached_at).total_seconds()
+        if age_seconds > max_age_seconds:
+            return None
+        tracks: list[Track] = []
+        for row in rows:
+            try:
+                artists = json.loads(row[3]) if row[3] else []
+            except (TypeError, json.JSONDecodeError):
+                artists = []
+            tracks.append(
+                Track(
+                    id=str(row[0]),
+                    uri=str(row[1]),
+                    name=str(row[2]),
+                    artists=tuple(str(a) for a in artists),
+                    album=str(row[4] or ""),
+                    url=str(row[5] or ""),
+                    added_at=str(row[6] or ""),
+                    explicit=bool(row[7]),
+                    release_year=int(row[8]) if row[8] is not None else None,
+                    duration_ms=int(row[9]) if row[9] is not None else None,
+                )
+            )
+        return tracks
+
+    def put_liked_tracks_cache(self, tracks: Sequence[Track]) -> None:
+        now = _utc_now_iso()
+        with closing(sqlite3.connect(self.path)) as conn:
+            with conn:
+                conn.execute("DELETE FROM liked_tracks_cache")
+                conn.executemany(
+                    """
+                    INSERT INTO liked_tracks_cache (
+                        position, track_id, uri, name, artists_json, album, url,
+                        added_at, explicit, release_year, duration_ms, cached_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    [
+                        (
+                            position,
+                            track.id,
+                            track.uri,
+                            track.name,
+                            json.dumps(list(track.artists)),
+                            track.album,
+                            track.url,
+                            track.added_at,
+                            int(track.explicit),
+                            track.release_year,
+                            track.duration_ms,
+                            now,
+                        )
+                        for position, track in enumerate(tracks)
+                    ],
+                )
 
     def put_sample_cache(self, cache_key: str, track_ids: Sequence[str]) -> None:
         with closing(sqlite3.connect(self.path)) as conn:

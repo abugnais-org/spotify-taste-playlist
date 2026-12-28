@@ -89,12 +89,63 @@ class TasteStoreTest(unittest.TestCase):
         version = conn.execute("PRAGMA user_version").fetchone()[0]
         conn.close()
         self.assertTrue({"explicit", "release_year", "duration_ms"} <= columns)
-        self.assertEqual(version, 4)
+        self.assertEqual(version, 5)
 
     def test_sample_cache_round_trip_and_miss(self):
         self.assertIsNone(self.store.get_sample_cache("missing"))
         self.store.put_sample_cache("key1", ["t1", "t2"])
         self.assertEqual(self.store.get_sample_cache("key1"), ["t1", "t2"])
+
+    def test_liked_tracks_cache_round_trip_and_replaces(self):
+        first = Track(
+            id="a1",
+            uri="spotify:track:a1",
+            name="Alpha",
+            artists=("Artist A",),
+            album="Album A",
+            url="https://open.spotify.com/track/a1",
+            added_at="2026-01-01T00:00:00Z",
+            explicit=False,
+            release_year=2001,
+            duration_ms=123_000,
+        )
+        second = Track(
+            id="b2",
+            uri="spotify:track:b2",
+            name="Beta",
+            artists=("Artist B", "Guest"),
+            album="Album B",
+            url="https://open.spotify.com/track/b2",
+            added_at="2026-02-02T00:00:00Z",
+            explicit=True,
+            release_year=2002,
+            duration_ms=234_000,
+        )
+        self.assertIsNone(self.store.get_liked_tracks_cache(max_age_seconds=100))
+
+        self.store.put_liked_tracks_cache([first, second])
+        self.assertEqual(
+            self.store.get_liked_tracks_cache(max_age_seconds=100),
+            [first, second],
+        )
+
+        self.store.put_liked_tracks_cache([second])
+        self.assertEqual(
+            self.store.get_liked_tracks_cache(max_age_seconds=100),
+            [second],
+        )
+
+    def test_liked_tracks_cache_expires(self):
+        self.store.put_liked_tracks_cache([self.track])
+        conn = sqlite3.connect(self.store.path)
+        conn.execute(
+            "UPDATE liked_tracks_cache SET cached_at = ?",
+            ("2020-01-01T00:00:00+00:00",),
+        )
+        conn.commit()
+        conn.close()
+
+        self.assertIsNone(self.store.get_liked_tracks_cache(max_age_seconds=2 * 24 * 3600))
 
     def test_store_files_and_parent_dir_are_private(self):
         path = Path(self._tmp.name) / "private" / "app.db"
@@ -136,7 +187,7 @@ class TasteStoreTest(unittest.TestCase):
         cache_count = conn.execute("SELECT COUNT(*) FROM search_cache").fetchone()[0]
         conn.close()
         self.assertEqual(row, (normalize_title("夜に駆ける"), normalize_text("YOASOBI")))
-        self.assertEqual(version, 4)
+        self.assertEqual(version, 5)
         self.assertEqual(cache_count, 0)
 
     def test_config_db_path_env_override_expands_user(self):

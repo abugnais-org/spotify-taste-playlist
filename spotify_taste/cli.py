@@ -19,6 +19,7 @@ from .spotify import PlaylistAddError, SpotifyClient, extract_playlist_id
 from .store import TasteStore
 
 REFINE_CURATED_RATIO = 0.6
+LIKED_SONGS_CACHE_TTL_SECONDS = 2 * 24 * 60 * 60
 
 
 def _refine_cache_key(
@@ -617,12 +618,46 @@ def main(argv: Sequence[str] | None = None) -> int:
             excluded_track_ids |= {track.id for track in rolling["tracks"]}
             excluded_dedup_keys |= {track.dedup_key for track in rolling["tracks"]}
 
-        print("Fetching your Spotify Liked Songs...")
-        liked_tracks = spotify.get_all_liked_tracks()
+        liked_tracks: list[Track] | None = None
+        try:
+            liked_tracks = store.get_liked_tracks_cache(
+                max_age_seconds=LIKED_SONGS_CACHE_TTL_SECONDS
+            )
+        except (OSError, sqlite3.Error):
+            liked_tracks = None
+        if liked_tracks is not None:
+            print(f"Using cached Liked Songs ({len(liked_tracks)} songs from the last 2 days).")
+        else:
+            print("Fetching your Spotify Liked Songs...")
+            try:
+                liked_tracks = spotify.get_all_liked_tracks()
+            except RuntimeError as exc:
+                stale: list[Track] | None = None
+                try:
+                    stale = store.get_liked_tracks_cache(max_age_seconds=float("inf"))
+                except (OSError, sqlite3.Error):
+                    stale = None
+                if stale is None:
+                    raise
+                print(
+                    f"Warning: could not refresh Liked Songs ({exc}); "
+                    "using stale cached list.",
+                    file=sys.stderr,
+                )
+                liked_tracks = stale
+            else:
+                if liked_tracks:
+                    try:
+                        store.put_liked_tracks_cache(liked_tracks)
+                    except (OSError, sqlite3.Error) as exc:
+                        print(
+                            f"Warning: could not cache Liked Songs: {exc}",
+                            file=sys.stderr,
+                        )
         if not liked_tracks:
             print("Error: no liked songs found in your Spotify library.", file=sys.stderr)
             return 1
-        print(f"Fetched {len(liked_tracks)} liked songs.")
+        print(f"Loaded {len(liked_tracks)} liked songs.")
 
         sample_override: list[Track] | None = None
         refine_enabled = (

@@ -95,6 +95,110 @@ class CliTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("--temperature", stderr.getvalue())
 
+    def test_liked_songs_are_cached_across_runs(self):
+        fake_cfg = self._fake_config()
+        liked = [Track(id="l1", uri="spotify:track:l1", name="Liked", artists=("Art",))]
+        rec = Track(id="r1", uri="spotify:track:r1", name="New Song", artists=("New Art",))
+        args = [
+            "--count", "1", "--dry-run",
+            "--artifacts-dir", str(self.artifacts_dir),
+        ]
+        with (
+            patch.object(cli.AppConfig, "from_env", return_value=fake_cfg),
+            patch.object(cli, "get_access_token", return_value="tok"),
+            patch.object(
+                cli.SpotifyClient, "get_all_liked_tracks", return_value=liked
+            ) as mock_liked,
+            patch.object(
+                cli, "generate_unique_tracks", return_value=([rec], {}, "N", "D")
+            ),
+            patch("sys.stdout", new=io.StringIO()) as stdout,
+        ):
+            self.assertEqual(cli.main(args), 0)
+            self.assertEqual(cli.main(args), 0)
+
+        self.assertEqual(mock_liked.call_count, 1)
+        self.assertIn("cached", stdout.getvalue().lower())
+
+    def test_expired_liked_songs_cache_is_refetched(self):
+        fake_cfg = self._fake_config()
+        liked = [Track(id="l1", uri="spotify:track:l1", name="Liked", artists=("Art",))]
+        rec = Track(id="r1", uri="spotify:track:r1", name="New Song", artists=("New Art",))
+        args = [
+            "--count", "1", "--dry-run",
+            "--artifacts-dir", str(self.artifacts_dir),
+        ]
+        with (
+            patch.object(cli.AppConfig, "from_env", return_value=fake_cfg),
+            patch.object(cli, "get_access_token", return_value="tok"),
+            patch.object(
+                cli.SpotifyClient, "get_all_liked_tracks", return_value=liked
+            ) as mock_liked,
+            patch.object(
+                cli, "generate_unique_tracks", return_value=([rec], {}, "N", "D")
+            ),
+            patch("sys.stdout", new=io.StringIO()),
+        ):
+            self.assertEqual(cli.main(args), 0)
+            conn = sqlite3.connect(self.db_path)
+            conn.execute(
+                "UPDATE liked_tracks_cache SET cached_at = ?",
+                ("2020-01-01T00:00:00+00:00",),
+            )
+            conn.commit()
+            conn.close()
+            self.assertEqual(cli.main(args), 0)
+
+        self.assertEqual(mock_liked.call_count, 2)
+
+    def test_expired_liked_songs_cache_used_when_refresh_fails(self):
+        fake_cfg = self._fake_config()
+        liked = [Track(id="l1", uri="spotify:track:l1", name="Liked", artists=("Art",))]
+        rec = Track(id="r1", uri="spotify:track:r1", name="New Song", artists=("New Art",))
+        args = [
+            "--count", "1", "--dry-run",
+            "--artifacts-dir", str(self.artifacts_dir),
+        ]
+        with (
+            patch.object(cli.AppConfig, "from_env", return_value=fake_cfg),
+            patch.object(cli, "get_access_token", return_value="tok"),
+            patch.object(
+                cli.SpotifyClient, "get_all_liked_tracks", return_value=liked
+            ),
+            patch.object(
+                cli, "generate_unique_tracks", return_value=([rec], {}, "N", "D")
+            ),
+            patch("sys.stdout", new=io.StringIO()),
+        ):
+            self.assertEqual(cli.main(args), 0)
+        conn = sqlite3.connect(self.db_path)
+        conn.execute(
+            "UPDATE liked_tracks_cache SET cached_at = ?",
+            ("2020-01-01T00:00:00+00:00",),
+        )
+        conn.commit()
+        conn.close()
+
+        with (
+            patch.object(cli.AppConfig, "from_env", return_value=fake_cfg),
+            patch.object(cli, "get_access_token", return_value="tok"),
+            patch.object(
+                cli.SpotifyClient,
+                "get_all_liked_tracks",
+                side_effect=RuntimeError("Spotify rate limit exceeded"),
+            ),
+            patch.object(
+                cli, "generate_unique_tracks", return_value=([rec], {}, "N", "D")
+            ) as mock_gen,
+            patch("sys.stdout", new=io.StringIO()),
+            patch("sys.stderr", new=io.StringIO()) as stderr,
+        ):
+            code = cli.main(args)
+
+        self.assertEqual(code, 0)
+        self.assertEqual(mock_gen.call_args.args[0], liked)
+        self.assertIn("stale", stderr.getvalue().lower())
+
     def test_sampling_flags_reach_generation(self):
         code, mock_gen, _, _, _, _ = self._invoke_cli(
             [
