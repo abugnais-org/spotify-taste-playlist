@@ -10,7 +10,7 @@ from .artifacts import RunRecorder, create_run_dir
 from .auth import clear_token, get_access_token
 from .config import AppConfig, DEFAULT_TOKEN_PATH, load_dotenv
 from .models import Track
-from .recommender import generate_playlist_name, generate_unique_tracks
+from .recommender import generate_unique_tracks
 from .spotify import SpotifyClient
 from .store import TasteStore
 
@@ -188,29 +188,6 @@ def _run_metadata(
     }
 
 
-def _resolve_playlist_name(args, tracks, *, provider: str, api_key: str, model: str) -> str:
-    if args.name:
-        return args.name
-    name_base = None
-    try:
-        name_base = generate_playlist_name(
-            tracks,
-            provider=provider,
-            api_key=api_key,
-            model=model,
-            temperature=args.temperature,
-            theme=args.theme,
-        )
-    except RuntimeError as exc:
-        print(
-            f"Warning: could not generate playlist name: {exc}",
-            file=sys.stderr,
-        )
-    if name_base:
-        return f"{name_base} ({date.today().isoformat()})"
-    return f"Taste Discovery ({date.today().isoformat()})"
-
-
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -321,7 +298,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
                 recorder = None
 
-        tracks, reasons = generate_unique_tracks(
+        tracks, reasons, suggested_name = generate_unique_tracks(
             liked_tracks,
             _CachedSearcher(spotify, store),
             provider=provider,
@@ -379,9 +356,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             suffix = f"  ({reason})" if reason else ""
             print(f"{idx:2d}. {track.display()}{suffix}")
 
-        playlist_name = _resolve_playlist_name(
-            args, tracks, provider=provider, api_key=api_key, model=model
-        )
+        if args.name:
+            playlist_name = args.name
+        elif suggested_name:
+            playlist_name = f"{suggested_name} ({date.today().isoformat()})"
+        else:
+            playlist_name = f"Taste Discovery ({date.today().isoformat()})"
 
         if args.dry_run:
             try:

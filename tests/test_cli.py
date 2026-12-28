@@ -5,7 +5,7 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 from spotify_taste import cli
 from spotify_taste.config import AppConfig
@@ -32,10 +32,8 @@ class CliTest(unittest.TestCase):
             db_path=db_path or self.db_path,
         )
 
-    def _invoke_cli(self, argv, db_path: Path | None = None, name_mock: MagicMock | None = None):
+    def _invoke_cli(self, argv, db_path: Path | None = None, generated_name="Test Playlist"):
         fake_cfg = self._fake_config(db_path)
-        if name_mock is None:
-            name_mock = MagicMock(return_value="Test Playlist")
         liked = [Track(id="l1", uri="spotify:track:l1", name="Liked", artists=("Art",))]
         rec = Track(id="r1", uri="spotify:track:r1", name="New Song", artists=("New Art",))
         created = Playlist(
@@ -63,14 +61,13 @@ class CliTest(unittest.TestCase):
                         ],
                     }
                 )
-            return [rec], {}
+            return [rec], {}, generated_name
 
         with (
             patch.object(cli.AppConfig, "from_env", return_value=fake_cfg),
             patch.object(cli, "get_access_token", return_value="tok") as mock_token,
             patch.object(cli.SpotifyClient, "get_all_liked_tracks", return_value=liked),
             patch.object(cli, "generate_unique_tracks", side_effect=fake_generate) as mock_gen,
-            patch.object(cli, "generate_playlist_name", name_mock),
             patch.object(
                 cli.SpotifyClient, "build_playlist", return_value=created
             ) as mock_build,
@@ -125,7 +122,7 @@ class CliTest(unittest.TestCase):
             patch.object(cli.AppConfig, "from_env", return_value=fake_cfg),
             patch.object(cli, "get_access_token", return_value="tok"),
             patch.object(cli.SpotifyClient, "get_all_liked_tracks", return_value=liked),
-            patch.object(cli, "generate_unique_tracks", return_value=([rec], {"r1": "fits mood"})),
+            patch.object(cli, "generate_unique_tracks", return_value=([rec], {"r1": "fits mood"}, "Test Playlist")),
             patch.object(cli.SpotifyClient, "build_playlist") as mock_build,
             patch("sys.stdout", new=io.StringIO()) as stdout,
         ):
@@ -151,7 +148,7 @@ class CliTest(unittest.TestCase):
             patch.object(cli.AppConfig, "from_env", return_value=fake_cfg),
             patch.object(cli, "get_access_token", return_value="tok"),
             patch.object(cli.SpotifyClient, "get_all_liked_tracks", return_value=liked),
-            patch.object(cli, "generate_unique_tracks", return_value=([rec], {})),
+            patch.object(cli, "generate_unique_tracks", return_value=([rec], {}, None)),
             patch.object(cli.SpotifyClient, "build_playlist", return_value=created) as mock_build,
             patch("sys.stdout", new=io.StringIO()) as stdout,
         ):
@@ -163,22 +160,20 @@ class CliTest(unittest.TestCase):
         self.assertIn("https://open.spotify.com/playlist/pl1", stdout.getvalue())
 
     def test_ai_generated_playlist_name_gets_date_suffix(self):
-        mock_name = MagicMock(return_value="Late Night Soul")
-        code, _, mock_build, _, _, _ = self._invoke_cli(["--count", "1"], name_mock=mock_name)
+        code, _, mock_build, _, _, _ = self._invoke_cli(
+            ["--count", "1"], generated_name="Late Night Soul"
+        )
 
         self.assertEqual(code, 0)
-        mock_name.assert_called_once()
         expected = f"Late Night Soul ({date.today().isoformat()})"
         self.assertEqual(mock_build.call_args.kwargs["name"], expected)
 
     def test_dry_run_generates_and_shows_playlist_name(self):
-        mock_name = MagicMock(return_value="Midnight Mix")
         code, _, mock_build, stdout, _, _ = self._invoke_cli(
-            ["--count", "1", "--dry-run"], name_mock=mock_name
+            ["--count", "1", "--dry-run"], generated_name="Midnight Mix"
         )
 
         self.assertEqual(code, 0)
-        mock_name.assert_called_once()
         mock_build.assert_not_called()
         expected = f"Midnight Mix ({date.today().isoformat()})"
         self.assertIn(f"Playlist name: {expected}", stdout)
@@ -186,30 +181,17 @@ class CliTest(unittest.TestCase):
         metadata = json.loads((run_dir / "metadata.json").read_text())
         self.assertEqual(metadata["planned_playlist_name"], expected)
 
-    def test_explicit_playlist_name_skips_ai_name(self):
-        mock_name = MagicMock()
+    def test_explicit_playlist_name_overrides_generated_name(self):
         code, _, mock_build, _, _, _ = self._invoke_cli(
-            ["--count", "1", "--name", "My Finds"], name_mock=mock_name
+            ["--count", "1", "--name", "My Finds"], generated_name="Ignored Name"
         )
 
         self.assertEqual(code, 0)
-        mock_name.assert_not_called()
         self.assertEqual(mock_build.call_args.kwargs["name"], "My Finds")
 
-    def test_playlist_name_falls_back_when_ai_returns_none(self):
-        mock_name = MagicMock(return_value=None)
-        code, _, mock_build, _, _, _ = self._invoke_cli(["--count", "1"], name_mock=mock_name)
-
-        self.assertEqual(code, 0)
-        self.assertEqual(
-            mock_build.call_args.kwargs["name"],
-            f"Taste Discovery ({date.today().isoformat()})",
-        )
-
-    def test_playlist_name_falls_back_when_ai_name_fails(self):
-        mock_name = MagicMock(side_effect=RuntimeError("name API down"))
-        code, _, mock_build, _, stderr, _ = self._invoke_cli(
-            ["--count", "1"], name_mock=mock_name
+    def test_playlist_name_falls_back_when_model_returns_none(self):
+        code, _, mock_build, _, _, _ = self._invoke_cli(
+            ["--count", "1"], generated_name=None
         )
 
         self.assertEqual(code, 0)
@@ -217,7 +199,6 @@ class CliTest(unittest.TestCase):
             mock_build.call_args.kwargs["name"],
             f"Taste Discovery ({date.today().isoformat()})",
         )
-        self.assertIn("Warning:", stderr)
 
     def test_created_run_excludes_previously_generated_tracks(self):
         rec = Track(id="r1", uri="spotify:track:r1", name="New Song", artists=("New Art",))

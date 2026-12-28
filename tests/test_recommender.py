@@ -11,8 +11,8 @@ from spotify_taste.recommender import (
     call_gemini,
     call_openai,
     call_opencode,
-    generate_playlist_name,
     generate_unique_tracks,
+    parse_recommendations,
     parse_suggestions,
     request_suggestions,
     sample_tracks,
@@ -230,7 +230,7 @@ class RecommenderTest(unittest.TestCase):
                 Suggestion("Don't Stop Me Now", "Queen", "another song by a liked artist"),
             ]
 
-        selected, reasons = generate_unique_tracks(
+        selected, reasons, _ = generate_unique_tracks(
             liked,
             _FakeSearcher(search_map),
             provider="gemini",
@@ -259,7 +259,7 @@ class RecommenderTest(unittest.TestCase):
                 Suggestion("Fresh Song", "Good Artist", "keep me"),
             ]
 
-        selected, _ = generate_unique_tracks(
+        selected, _, _ = generate_unique_tracks(
             liked,
             _FakeSearcher(search_map),
             provider="gemini",
@@ -283,57 +283,27 @@ class RecommenderTest(unittest.TestCase):
         call_gemini("hi", api_key="k", model="m", temperature=0.5, opener=fake_open)
         self.assertEqual(captured["payload"]["generationConfig"]["temperature"], 0.5)
 
-    def test_generate_playlist_name_asks_model_and_parses(self):
-        captured = {}
-
-        def fake_open(req, timeout=90):
-            captured["url"] = req.full_url
-            captured["payload"] = json.loads(req.data.decode("utf-8"))
-            return _FakeResponse(
-                {
-                    "choices": [
-                        {
-                            "message": {
-                                "content": '{"playlist_name": "Late Night Soul & Boom-Bap"}'
-                            }
-                        }
-                    ]
-                }
-            )
-
-        tracks = [
-            Track(id="1", uri="u:1", name="Ordinary Joe", artists=("Terry Callier",)),
-            Track(id="2", uri="u:2", name="The Light", artists=("Common",)),
-        ]
-        name = generate_playlist_name(
-            tracks,
-            provider="opencode",
-            api_key="oc-test-key",
-            model="deepseek-v4.1-flash",
-            opener=fake_open,
+    def test_parse_recommendations_returns_playlist_name(self):
+        raw = (
+            '{"playlist_name": "Late Night Soul", '
+            '"recommendations": [{"title": "T", "artist": "A", "reason": "r"}]}'
         )
+        suggestions, name = parse_recommendations(raw)
+        self.assertEqual(name, "Late Night Soul")
+        self.assertEqual([(s.title, s.artist) for s in suggestions], [("T", "A")])
 
-        self.assertEqual(name, "Late Night Soul & Boom-Bap")
-        self.assertTrue(captured["url"].startswith("https://opencode.ai/inference/go/"))
-        prompt = captured["payload"]["messages"][-1]["content"]
-        self.assertIn("Terry Callier - Ordinary Joe", prompt)
-        self.assertIn("Common - The Light", prompt)
-        self.assertIn("Do not include a date", prompt)
-
-    def test_generate_playlist_name_returns_none_on_invalid_json(self):
-        def fake_open(req, timeout=90):
-            return _FakeResponse(
-                {"choices": [{"message": {"content": "not json at all"}}]}
-            )
-
-        name = generate_playlist_name(
-            [Track(id="1", uri="u:1", name="Song", artists=("Artist",))],
-            provider="opencode",
-            api_key="k",
-            model="deepseek-v4.1-flash",
-            opener=fake_open,
+    def test_parse_recommendations_name_optional(self):
+        suggestions, name = parse_recommendations(
+            '{"recommendations": [{"title": "T", "artist": "A"}]}'
         )
         self.assertIsNone(name)
+        self.assertEqual(len(suggestions), 1)
+
+    def test_build_prompt_requests_playlist_name_schema(self):
+        prompt = build_prompt(
+            [Track(id="1", uri="u1", name="Song", artists=("Artist",))], 3
+        )
+        self.assertIn('"playlist_name": "Short catchy playlist name"', prompt)
 
     def test_call_opencode_uses_go_endpoint_headers_and_model(self):
         captured = {}
@@ -375,21 +345,22 @@ class RecommenderTest(unittest.TestCase):
                     "choices": [
                         {
                             "message": {
-                                "content": '{"recommendations": [{"title": "T", "artist": "A", "reason": "r"}]}'
+                                "content": '{"playlist_name": "Test Mix", "recommendations": [{"title": "T", "artist": "A", "reason": "r"}]}'
                             }
                         }
                     ]
                 }
             )
 
-        result = request_suggestions(
+        suggestions, playlist_name = request_suggestions(
             "hi",
             provider="opencode",
             api_key="oc-test-key",
             model="deepseek-v4.1-flash",
             opener=fake_open,
         )
-        self.assertEqual([(s.title, s.artist) for s in result], [("T", "A")])
+        self.assertEqual([(s.title, s.artist) for s in suggestions], [("T", "A")])
+        self.assertEqual(playlist_name, "Test Mix")
 
     def test_post_json_retries_503_then_succeeds(self):
         calls = []
@@ -506,7 +477,7 @@ class RecommenderTest(unittest.TestCase):
                 Suggestion("Fresh Song", "Good Artist", "new pick"),
             ]
 
-        selected, _ = generate_unique_tracks(
+        selected, _, _ = generate_unique_tracks(
             liked,
             _FakeSearcher(search_map),
             provider="gemini",
@@ -539,7 +510,7 @@ class RecommenderTest(unittest.TestCase):
                 Suggestion("Fresh Song", "Good Artist", "keep me"),
             ]
 
-        selected, _ = generate_unique_tracks(
+        selected, _, _ = generate_unique_tracks(
             liked,
             _FakeSearcher(search_map),
             provider="gemini",
@@ -571,7 +542,7 @@ class RecommenderTest(unittest.TestCase):
                 Suggestion("Fresh Song", "Good Artist", "keep me"),
             ]
 
-        selected, _ = generate_unique_tracks(
+        selected, _, _ = generate_unique_tracks(
             liked,
             _FakeSearcher(search_map),
             provider="gemini",
@@ -582,6 +553,33 @@ class RecommenderTest(unittest.TestCase):
             avoid_artists=["Bad Artist"],
         )
         self.assertEqual([t.id for t in selected], ["good1"])
+
+    def test_generate_unique_tracks_captures_playlist_name(self):
+        liked = [Track(id="l1", uri="u:l1", name="Liked Song", artists=("Liked Artist",))]
+        search_map = {
+            ("Fresh Song", "Fresh Artist"): Track(
+                id="f1", uri="u:f1", name="Fresh Song", artists=("Fresh Artist",)
+            ),
+        }
+
+        def fake_suggest(prompt, **kwargs):
+            return (
+                [Suggestion("Fresh Song", "Fresh Artist", "fits the vibe")],
+                "Midnight Finds",
+            )
+
+        selected, reasons, playlist_name = generate_unique_tracks(
+            liked,
+            _FakeSearcher(search_map),
+            provider="opencode",
+            api_key="k",
+            model="m",
+            target_count=1,
+            suggest_fn=fake_suggest,
+        )
+        self.assertEqual([t.id for t in selected], ["f1"])
+        self.assertEqual(reasons["f1"], "fits the vibe")
+        self.assertEqual(playlist_name, "Midnight Finds")
 
     def test_generate_unique_tracks_asks_larger_overfetch_batch(self):
         liked = [Track(id="l1", uri="u:l1", name="Liked Song", artists=("Liked Artist",))]
@@ -602,7 +600,7 @@ class RecommenderTest(unittest.TestCase):
         )
 
         self.assertEqual(len(prompts), 3)
-        self.assertTrue(all("Return EXACTLY 50 songs" in p for p in prompts))
+        self.assertTrue(all("EXACTLY 50 songs" in p for p in prompts))
 
     def test_generate_unique_tracks_emits_round_outcomes(self):
         liked = [Track(id="l1", uri="u:l1", name="Liked Song", artists=("Liked Artist",))]
@@ -638,7 +636,7 @@ class RecommenderTest(unittest.TestCase):
             return res
 
         events = []
-        selected, _ = generate_unique_tracks(
+        selected, _, _ = generate_unique_tracks(
             liked,
             _FakeSearcher(search_map),
             provider="gemini",
@@ -718,7 +716,7 @@ class RecommenderTest(unittest.TestCase):
             call_idx += 1
             return res
 
-        selected, reasons = generate_unique_tracks(
+        selected, reasons, _ = generate_unique_tracks(
             liked,
             _FakeSearcher(search_map),
             provider="gemini",

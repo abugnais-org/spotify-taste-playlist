@@ -149,11 +149,12 @@ def build_prompt(
         "You are an expert music curator. Analyze the user's Spotify Liked Songs below "
         "and recommend REAL songs that exist on Spotify and closely match their taste "
         "(mood, genre, era, production style, and vocal feel).\n\n"
-        f"Return EXACTLY {count} songs in strict JSON matching this schema:\n"
-        '{"recommendations": [{"title": "Song Title", "artist": "Primary Artist", "reason": "short 5-12 word reason"}]}\n\n'
+        f"Return a JSON object with a creative playlist name and EXACTLY {count} songs matching this schema:\n"
+        '{"playlist_name": "Short catchy playlist name", "recommendations": [{"title": "Song Title", "artist": "Primary Artist", "reason": "short 5-12 word reason"}]}\n\n'
         "Rules:\n"
         "- Recommend new songs: do not recommend any song already in Liked Songs (including alternate editions or remasters).\n"
         "- Do not exclude artists because they appear in Liked Songs — only the individual songs are off-limits.\n"
+        "- Give the playlist a short, catchy name in playlist_name that fits the recommended songs (do not include a date).\n"
         "- Use exact official song titles and primary artist names so Spotify search finds them.\n"
         "- Return JSON only, with no markdown fences or extra prose.\n\n"
         f"{theme_section}{avoid_section}"
@@ -164,8 +165,8 @@ def build_prompt(
     )
 
 
-def parse_suggestions(raw_text: str) -> list[Suggestion]:
-    """Parse LLM JSON output into deduplicated Suggestion objects."""
+def parse_recommendations(raw_text: str) -> tuple[list[Suggestion], str | None]:
+    """Parse LLM JSON output into suggestions plus an optional playlist name."""
     cleaned = raw_text.strip()
     cleaned = _CODE_FENCE_RE.sub("", cleaned).strip()
     try:
@@ -180,10 +181,15 @@ def parse_suggestions(raw_text: str) -> list[Suggestion]:
             raise RuntimeError(f"LLM returned invalid JSON: {inner_exc}") from inner_exc
 
     items: Any
+    playlist_name: str | None = None
     if isinstance(parsed, list):
         items = parsed
     elif isinstance(parsed, dict):
         items = parsed.get("recommendations") or parsed.get("songs") or parsed.get("tracks")
+        raw_name = parsed.get("playlist_name")
+        if isinstance(raw_name, str):
+            cleaned_name = " ".join(raw_name.strip().strip("\"'").split())
+            playlist_name = cleaned_name[:80] or None
     else:
         items = None
 
@@ -205,7 +211,12 @@ def parse_suggestions(raw_text: str) -> list[Suggestion]:
             continue
         seen.add(suggestion.dedup_key)
         suggestions.append(suggestion)
-    return suggestions
+    return suggestions, playlist_name
+
+
+def parse_suggestions(raw_text: str) -> list[Suggestion]:
+    """Parse LLM JSON output into deduplicated Suggestion objects."""
+    return parse_recommendations(raw_text)[0]
 
 
 def _post_json(
@@ -361,7 +372,7 @@ def request_suggestions(
     model: str,
     opener: Callable[..., Any] = urlopen,
     temperature: float = 0.9,
-) -> list[Suggestion]:
+) -> tuple[list[Suggestion], str | None]:
     if provider == "gemini":
         raw_text = call_gemini(
             prompt, api_key=api_key, model=model, opener=opener, temperature=temperature
@@ -376,66 +387,7 @@ def request_suggestions(
         )
     else:
         raise RuntimeError(f"Unsupported LLM provider: {provider!r}")
-    return parse_suggestions(raw_text)
-
-
-def _parse_playlist_name(raw_text: str) -> str | None:
-    cleaned = _CODE_FENCE_RE.sub("", raw_text.strip()).strip()
-    try:
-        parsed = json.loads(cleaned)
-    except json.JSONDecodeError:
-        match = re.search(r"\{.*\}", cleaned, re.DOTALL)
-        if not match:
-            return None
-        try:
-            parsed = json.loads(match.group(0))
-        except json.JSONDecodeError:
-            return None
-    if not isinstance(parsed, dict):
-        return None
-    name = parsed.get("playlist_name") or parsed.get("name") or parsed.get("title")
-    if not isinstance(name, str):
-        return None
-    name = " ".join(name.strip().strip("\"'").split())
-    return name[:80] or None
-
-
-def generate_playlist_name(
-    tracks: list[Track],
-    *,
-    provider: str,
-    api_key: str,
-    model: str,
-    opener: Callable[..., Any] = urlopen,
-    temperature: float = 0.9,
-    theme: str | None = None,
-) -> str | None:
-    """Ask the LLM for a creative playlist name based on the selected tracks."""
-    track_lines = "\n".join(f"- {t.display()}" for t in tracks)
-    theme_line = f"Playlist theme: {theme}.\n" if theme else ""
-    prompt = (
-        "You are an expert music curator. Suggest one short, catchy, memorable name for a "
-        "Spotify playlist containing these songs:\n"
-        f"{track_lines}\n\n"
-        f"{theme_line}"
-        "Do not include a date or quotes in the name. Return strict JSON only: "
-        '{"playlist_name": "Playlist Name"}'
-    )
-    if provider == "gemini":
-        raw_text = call_gemini(
-            prompt, api_key=api_key, model=model, opener=opener, temperature=temperature
-        )
-    elif provider == "openai":
-        raw_text = call_openai(
-            prompt, api_key=api_key, model=model, opener=opener, temperature=temperature
-        )
-    elif provider == "opencode":
-        raw_text = call_opencode(
-            prompt, api_key=api_key, model=model, opener=opener, temperature=temperature
-        )
-    else:
-        raise RuntimeError(f"Unsupported LLM provider: {provider!r}")
-    return _parse_playlist_name(raw_text)
+    return parse_recommendations(raw_text)
 
 
 def generate_unique_tracks(
@@ -447,7 +399,7 @@ def generate_unique_tracks(
     model: str,
     target_count: int = 20,
     max_liked_in_prompt: int = 250,
-    suggest_fn: Callable[..., list[Suggestion]] = request_suggestions,
+    suggest_fn: Callable[..., Any] = request_suggestions,
     on_status: Callable[[str], None] | None = None,
     seed: int | None = None,
     temperature: float = 0.9,
@@ -458,8 +410,11 @@ def generate_unique_tracks(
     half_life_days: float = 365.0,
     max_per_artist: int = 0,
     on_round: Callable[[dict], None] | None = None,
-) -> tuple[list[Track], dict[str, str]]:
-    """Ask the LLM for recommendations and resolve target_count tracks not in liked_tracks."""
+) -> tuple[list[Track], dict[str, str], str | None]:
+    """Ask the LLM for recommendations and resolve target_count tracks not in liked_tracks.
+
+    Returns (selected_tracks, reasons_by_track_id, suggested_playlist_name).
+    """
     liked_ids = {t.id for t in liked_tracks}
     liked_keys = {t.dedup_key for t in liked_tracks}
     rng = random.Random(seed) if seed is not None else None
@@ -473,6 +428,7 @@ def generate_unique_tracks(
     selected_keys: set[tuple[str, str]] = set()
     tried_suggestions: list[Suggestion] = []
     tried_keys: set[tuple[str, str]] = set()
+    playlist_name: str | None = None
 
     for round_num in range(1, MAX_ROUNDS + 1):
         remaining = target_count - len(selected)
@@ -494,9 +450,15 @@ def generate_unique_tracks(
             half_life_days=half_life_days,
             max_per_artist=max_per_artist,
         )
-        suggestions = suggest_fn(
+        response = suggest_fn(
             prompt, provider=provider, api_key=api_key, model=model, temperature=temperature
         )
+        if isinstance(response, tuple):
+            suggestions, suggested_name = response
+        else:
+            suggestions, suggested_name = response, None
+        if playlist_name is None and suggested_name:
+            playlist_name = suggested_name
 
         outcomes: list[dict] = []
         for suggestion in suggestions:
@@ -555,4 +517,4 @@ def generate_unique_tracks(
         if on_status:
             on_status(f"Matched {len(selected)}/{target_count} unique Spotify tracks so far.")
 
-    return selected, reasons
+    return selected, reasons, playlist_name

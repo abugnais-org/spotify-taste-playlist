@@ -62,7 +62,7 @@ Create a private playlist of 20 new songs matching your taste:
 spotify-taste
 ```
 
-By default the LLM suggests a playlist name based on the selected songs, and today's date is appended (e.g. `Late Night Soul (2026-12-28)`). Pass `--name "My Name"` to use an exact name without a date instead. Dry runs also generate and print the proposed name (as `Playlist name: ...`) without creating a playlist.
+By default the same LLM response that returns the recommendations also includes a suggested playlist name, and today's date is appended (e.g. `Late Night Soul (2026-12-28)`). Pass `--name "My Name"` to use an exact name without a date instead. Dry runs also print the proposed name (as `Playlist name: ...`) without creating a playlist.
 
 Common flags:
 ```bash
