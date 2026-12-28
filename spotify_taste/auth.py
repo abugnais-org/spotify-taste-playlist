@@ -1,16 +1,16 @@
 import base64
 import hashlib
-from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
-from pathlib import Path
 import secrets
 import time
+import webbrowser
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlencode, urlparse
 from urllib.request import Request, urlopen
-import webbrowser
 
 AUTHORIZE_URL = "https://accounts.spotify.com/authorize"
 TOKEN_URL = "https://accounts.spotify.com/api/token"
@@ -147,7 +147,7 @@ def _make_callback_server(
                 message = "Spotify connected! You can close this tab and return to the terminal."
                 status = 200
 
-            body = f"<html><body><h2>{message}</h2></body></html>".encode("utf-8")
+            body = f"<html><body><h2>{message}</h2></body></html>".encode()
             self.send_response(status)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))

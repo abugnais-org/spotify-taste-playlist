@@ -1,12 +1,13 @@
-from collections import Counter
-from datetime import datetime, timezone
 import json
 import math
 import random
 import re
 import time
 import uuid
-from typing import Any, Callable, Protocol, Sequence
+from collections import Counter
+from collections.abc import Callable, Sequence
+from datetime import datetime, timezone
+from typing import Any, Protocol
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 

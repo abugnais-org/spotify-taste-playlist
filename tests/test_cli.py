@@ -1,14 +1,14 @@
-from datetime import date
 import io
 import json
 import sqlite3
 import tempfile
 import unittest
+from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
 from spotify_taste import cli
-from spotify_taste.config import AppConfig, DEFAULT_TOKEN_PATH
+from spotify_taste.config import DEFAULT_TOKEN_PATH, AppConfig
 from spotify_taste.models import Playlist, Track, normalize_text, normalize_title
 from spotify_taste.store import TasteStore
 

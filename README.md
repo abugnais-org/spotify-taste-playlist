@@ -61,6 +61,7 @@ To schedule weekly runs, point launchd/cron at `python3 -m spotify_taste.cli --u
 
 ```bash
 python3 -m unittest discover -s tests -v
+ruff check .   # lint (pip install ruff)
 ```
 
-The same command runs on GitHub Actions for Python 3.10 and 3.13 on pushes/PRs to `main`.
+Both run on GitHub Actions on pushes/PRs to `main` (tests on Python 3.10 and 3.13, plus ruff lint).

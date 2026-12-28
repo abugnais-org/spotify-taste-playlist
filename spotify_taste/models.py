@@ -1,6 +1,6 @@
-from dataclasses import dataclass
 import re
 import unicodedata
+from dataclasses import dataclass
 
 _PAREN_NOISE_RE = re.compile(
     r"\s*[\(\[][^\)\]]*(?:remaster(?:ed)?|feat\.?|ft\.?|version|edit|mix|mono|stereo|deluxe|bonus|live)[^\)\]]*[\)\]]",

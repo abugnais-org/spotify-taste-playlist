@@ -1,11 +1,11 @@
 import argparse
-from collections.abc import Sequence
-from datetime import date
 import os
-from pathlib import Path
 import re
 import sqlite3
 import sys
+from collections.abc import Sequence
+from datetime import date
+from pathlib import Path
 
 from .artifacts import RunRecorder, create_run_dir
 from .auth import clear_token, get_access_token
