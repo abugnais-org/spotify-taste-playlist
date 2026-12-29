@@ -42,9 +42,7 @@ CREATE TABLE IF NOT EXISTS search_cache (
     artists_json TEXT,
     album TEXT,
     url TEXT,
-    explicit INTEGER,
     release_year INTEGER,
-    duration_ms INTEGER,
     cached_at TEXT,
     PRIMARY KEY(norm_title, norm_artist)
 );
@@ -63,18 +61,12 @@ CREATE TABLE IF NOT EXISTS liked_tracks_cache (
     album TEXT,
     url TEXT,
     added_at TEXT,
-    explicit INTEGER,
     release_year INTEGER,
-    duration_ms INTEGER,
     cached_at TEXT
 );
 """
 
-_CACHE_EXTRA_COLUMNS = (
-    ("explicit", "INTEGER"),
-    ("release_year", "INTEGER"),
-    ("duration_ms", "INTEGER"),
-)
+_CACHE_EXTRA_COLUMNS = (("release_year", "INTEGER"),)
 
 
 def _utc_now_iso() -> str:
@@ -206,10 +198,11 @@ class TasteStore:
         playlist_id: str | None = None,
         playlist_name: str | None = None,
         playlist_url: str | None = None,
+        tracks: Sequence[Track] | None = None,
     ) -> int:
         with closing(sqlite3.connect(self.path)) as conn:
             with conn:
-                return self._insert_run(
+                run_id = self._insert_run(
                     conn,
                     provider=provider,
                     model=model,
@@ -221,42 +214,9 @@ class TasteStore:
                     playlist_name=playlist_name,
                     playlist_url=playlist_url,
                 )
-
-    def record_created_run(
-        self,
-        *,
-        provider: str,
-        model: str,
-        seed: int | None,
-        temperature: float,
-        theme: str | None,
-        playlist_id: str | None,
-        playlist_name: str | None,
-        playlist_url: str | None,
-        tracks: Sequence[Track],
-    ) -> int:
-        """Record a playlist-creating run and its tracks in one transaction."""
-        with closing(sqlite3.connect(self.path)) as conn:
-            with conn:
-                run_id = self._insert_run(
-                    conn,
-                    provider=provider,
-                    model=model,
-                    seed=seed,
-                    temperature=temperature,
-                    theme=theme,
-                    dry_run=False,
-                    playlist_id=playlist_id,
-                    playlist_name=playlist_name,
-                    playlist_url=playlist_url,
-                )
-                self._insert_generated_tracks(conn, run_id, tracks)
-            return run_id
-
-    def record_generated_tracks(self, run_id: int, tracks: Sequence[Track]) -> None:
-        with closing(sqlite3.connect(self.path)) as conn:
-            with conn:
-                self._insert_generated_tracks(conn, run_id, tracks)
+                if tracks:
+                    self._insert_generated_tracks(conn, run_id, tracks)
+                return run_id
 
     def excluded_track_ids(self) -> set[str]:
         with closing(sqlite3.connect(self.path)) as conn:
@@ -286,8 +246,7 @@ class TasteStore:
         with closing(sqlite3.connect(self.path)) as conn:
             row = conn.execute(
                 """
-                SELECT track_id, uri, name, artists_json, album, url,
-                       explicit, release_year, duration_ms
+                SELECT track_id, uri, name, artists_json, album, url, release_year
                 FROM search_cache
                 WHERE norm_title = ? AND norm_artist = ?
                 """,
@@ -303,9 +262,7 @@ class TasteStore:
             artists=tuple(str(a) for a in artists),
             album=str(row[4] or ""),
             url=str(row[5] or ""),
-            explicit=bool(row[6]),
-            release_year=int(row[7]) if row[7] is not None else None,
-            duration_ms=int(row[8]) if row[8] is not None else None,
+            release_year=int(row[6]) if row[6] is not None else None,
         )
 
     def get_sample_cache(
@@ -336,7 +293,7 @@ class TasteStore:
             rows = conn.execute(
                 """
                 SELECT track_id, uri, name, artists_json, album, url, added_at,
-                       explicit, release_year, duration_ms, cached_at
+                       release_year, cached_at
                 FROM liked_tracks_cache
                 ORDER BY position
                 """
@@ -344,7 +301,7 @@ class TasteStore:
         if not rows:
             return None
         try:
-            cached_at = datetime.fromisoformat(str(rows[0][10]))
+            cached_at = datetime.fromisoformat(str(rows[0][8]))
         except (TypeError, ValueError):
             return None
         if cached_at.tzinfo is None:
@@ -367,9 +324,7 @@ class TasteStore:
                     album=str(row[4] or ""),
                     url=str(row[5] or ""),
                     added_at=str(row[6] or ""),
-                    explicit=bool(row[7]),
-                    release_year=int(row[8]) if row[8] is not None else None,
-                    duration_ms=int(row[9]) if row[9] is not None else None,
+                    release_year=int(row[7]) if row[7] is not None else None,
                 )
             )
         return tracks
@@ -383,8 +338,8 @@ class TasteStore:
                     """
                     INSERT INTO liked_tracks_cache (
                         position, track_id, uri, name, artists_json, album, url,
-                        added_at, explicit, release_year, duration_ms, cached_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        added_at, release_year, cached_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     [
                         (
@@ -396,9 +351,7 @@ class TasteStore:
                             track.album,
                             track.url,
                             track.added_at,
-                            int(track.explicit),
                             track.release_year,
-                            track.duration_ms,
                             now,
                         )
                         for position, track in enumerate(tracks)
@@ -434,9 +387,8 @@ class TasteStore:
                     """
                     INSERT OR REPLACE INTO search_cache (
                         norm_title, norm_artist, track_id, uri, name,
-                        artists_json, album, url, explicit, release_year,
-                        duration_ms, cached_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        artists_json, album, url, release_year, cached_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         normalize_title(title),
@@ -447,9 +399,7 @@ class TasteStore:
                         json.dumps(list(track.artists)),
                         track.album,
                         track.url,
-                        int(track.explicit),
                         track.release_year,
-                        track.duration_ms,
                         _utc_now_iso(),
                     ),
                 )

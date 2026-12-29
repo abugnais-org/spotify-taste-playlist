@@ -13,10 +13,8 @@ from spotify_taste.recommender import (
     call_openai,
     call_opencode,
     generate_unique_tracks,
-    parse_keep_ids,
     parse_recommendations,
     parse_refine_selection,
-    parse_suggestions,
     request_suggestions,
     sample_artists,
     sample_tracks,
@@ -61,15 +59,15 @@ class _FakeSearcher:
 
 
 class RecommenderTest(unittest.TestCase):
-    def test_parse_suggestions_handles_code_fences_and_dedups(self):
+    def test_parse_recommendations_handles_code_fences_and_dedups(self):
         raw = """```json
-        {"recommendations": [
+        {"known_artist_recommendations": [
             {"title": "Song A", "artist": "Artist 1", "reason": "matching synth feel"},
             {"title": "Song A (Remastered)", "artist": "Artist 1", "reason": "duplicate"},
             {"title": "Song B", "artist": "Artist 2", "reason": "similar tempo"}
-        ]}
+        ], "new_artist_recommendations": []}
         ```"""
-        parsed = parse_suggestions(raw)
+        parsed = parse_recommendations(raw)[0]
         self.assertEqual(len(parsed), 2)
         self.assertEqual(parsed[0].title, "Song A")
         self.assertEqual(parsed[1].title, "Song B")
@@ -304,21 +302,23 @@ class RecommenderTest(unittest.TestCase):
         raw = (
             '{"playlist_name": "Late Night Soul", '
             '"playlist_description": "Warm 70s soul for late drives.", '
-            '"recommendations": [{"title": "T", "artist": "A", "reason": "r"}]}'
+            '"known_artist_recommendations": '
+            '[{"title": "T", "artist": "A", "reason": "r"}], '
+            '"new_artist_recommendations": []}'
         )
         suggestions, name, description = parse_recommendations(raw)
         self.assertEqual(name, "Late Night Soul")
         self.assertEqual(description, "Warm 70s soul for late drives.")
         self.assertEqual([(s.title, s.artist) for s in suggestions], [("T", "A")])
 
-    def test_parse_suggestions_keeps_distinct_non_latin_titles(self):
+    def test_parse_recommendations_keeps_distinct_non_latin_titles(self):
         raw = (
-            '{"recommendations": ['
+            '{"known_artist_recommendations": ['
             '{"title": "夜に駆ける", "artist": "YOASOBI", "reason": "a"},'
             '{"title": "群青", "artist": "YOASOBI", "reason": "b"}'
-            "]}"
+            '], "new_artist_recommendations": []}'
         )
-        parsed = parse_suggestions(raw)
+        parsed = parse_recommendations(raw)[0]
         self.assertEqual([s.title for s in parsed], ["夜に駆ける", "群青"])
 
     def test_post_json_invalid_json_becomes_runtime_error(self):
@@ -369,7 +369,8 @@ class RecommenderTest(unittest.TestCase):
 
     def test_parse_recommendations_name_and_description_optional(self):
         suggestions, name, description = parse_recommendations(
-            '{"recommendations": [{"title": "T", "artist": "A"}]}'
+            '{"known_artist_recommendations": [{"title": "T", "artist": "A"}], '
+            '"new_artist_recommendations": []}'
         )
         self.assertIsNone(name)
         self.assertIsNone(description)
@@ -418,12 +419,6 @@ class RecommenderTest(unittest.TestCase):
         self.assertIn("2. Artist Two - Second Song", prompt)
         self.assertIn("LIKED ARTISTS:\n1. Artist One\n2. Artist Two", prompt)
 
-    def test_parse_keep_ids_filters_invalid_and_dedups(self):
-        raw = '```json\n{"keep_ids": [2, "3", 2, 99, "x", -1]}\n```'
-        self.assertEqual(parse_keep_ids(raw, 3), [2, 3])
-        with self.assertRaises(RuntimeError):
-            parse_keep_ids("not json", 3)
-
     def test_parse_refine_selection_reads_tracks_and_artists(self):
         raw = (
             '```json\n{"keep_ids": [2, "3", 2, 99, "x"], '
@@ -439,6 +434,8 @@ class RecommenderTest(unittest.TestCase):
             ),
             ([1], []),
         )
+        with self.assertRaises(RuntimeError):
+            parse_refine_selection("not json", max_id=2, max_artist_id=2)
 
     def test_select_liked_tracks_uses_llm_ids_and_limit(self):
         liked = [
@@ -649,7 +646,7 @@ class RecommenderTest(unittest.TestCase):
                     "choices": [
                         {
                             "message": {
-                                "content": '{"playlist_name": "Test Mix", "recommendations": [{"title": "T", "artist": "A", "reason": "r"}]}'
+                                "content": '{"playlist_name": "Test Mix", "known_artist_recommendations": [{"title": "T", "artist": "A", "reason": "r"}], "new_artist_recommendations": []}'
                             }
                         }
                     ]

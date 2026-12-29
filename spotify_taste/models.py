@@ -49,9 +49,7 @@ class Track:
     album: str = ""
     url: str = ""
     added_at: str = ""
-    explicit: bool = False
     release_year: int | None = None
-    duration_ms: int | None = None
 
     @property
     def primary_artist(self) -> str:

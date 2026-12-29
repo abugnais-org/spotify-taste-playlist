@@ -18,7 +18,6 @@ SCOPES = (
     "user-library-read",
     "playlist-read-private",
     "playlist-modify-private",
-    "playlist-modify-public",
 )
 EXPIRY_BUFFER_SECONDS = 60
 
@@ -178,14 +177,6 @@ def _serve_callback(
     if "error" in result:
         raise RuntimeError(result["error"])
     return result["code"]
-
-
-def _wait_for_callback(redirect_uri: str, expected_state: str, timeout_seconds: int = 180) -> str:
-    server, result = _make_callback_server(redirect_uri, expected_state)
-    try:
-        return _serve_callback(server, result, timeout_seconds)
-    finally:
-        server.server_close()
 
 
 def exchange_code_for_token(

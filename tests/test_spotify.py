@@ -8,7 +8,7 @@ from spotify_taste.models import Track
 from spotify_taste.spotify import (
     PlaylistAddError,
     SpotifyClient,
-    _artist_matches,
+    _artist_match_rank,
     _parse_track,
     extract_playlist_id,
 )
@@ -141,36 +141,30 @@ class SpotifyClientTest(unittest.TestCase):
         assert found is not None
         self.assertEqual(found.id, "album")
 
-    def test_parse_track_keeps_filter_metadata(self):
+    def test_parse_track_keeps_release_year(self):
         raw = _raw_track("1", "Song", "Artist")
-        raw["explicit"] = True
-        raw["duration_ms"] = 240_000
         raw["album"]["release_date"] = "1999-05-01"
         track = _parse_track(raw)
         self.assertIsNotNone(track)
         assert track is not None
-        self.assertTrue(track.explicit)
         self.assertEqual(track.release_year, 1999)
-        self.assertEqual(track.duration_ms, 240_000)
 
     def test_parse_track_missing_metadata_defaults(self):
         track = _parse_track(_raw_track("1", "Song", "Artist"))
         self.assertIsNotNone(track)
         assert track is not None
-        self.assertFalse(track.explicit)
         self.assertIsNone(track.release_year)
-        self.assertIsNone(track.duration_ms)
 
-    def test_artist_matches_rejects_substring_false_positives(self):
+    def test_artist_match_rank_rejects_substring_false_positives(self):
         adele = Track(id="1", uri="u:1", name="Hello", artists=("Adele",))
         asia = Track(id="2", uri="u:2", name="Chandelier", artists=("Asia",))
         weeknd = Track(id="3", uri="u:3", name="Blinding Lights", artists=("The Weeknd",))
         sia = Track(id="4", uri="u:4", name="Chandelier", artists=("Sia",))
-        self.assertFalse(_artist_matches(adele, "A"))
-        self.assertFalse(_artist_matches(asia, "Sia"))
-        self.assertTrue(_artist_matches(weeknd, "Weeknd"))
-        self.assertTrue(_artist_matches(sia, "Sia"))
-        self.assertFalse(_artist_matches(sia, ""))
+        self.assertIsNone(_artist_match_rank(adele, "A"))
+        self.assertIsNone(_artist_match_rank(asia, "Sia"))
+        self.assertEqual(_artist_match_rank(weeknd, "Weeknd"), 1)
+        self.assertEqual(_artist_match_rank(sia, "Sia"), 0)
+        self.assertIsNone(_artist_match_rank(sia, ""))
 
     def test_request_invalid_json_becomes_runtime_error(self):
         class RawResponse:
@@ -343,7 +337,7 @@ class SpotifyClientTest(unittest.TestCase):
             for i in range(105)
         ]
         client = SpotifyClient("tok", opener=fake_open)
-        playlist = client.build_playlist("My Taste", tracks, description="desc", public=False)
+        playlist = client.build_playlist("My Taste", tracks, description="desc")
 
         self.assertEqual(playlist.id, "pl123")
         self.assertEqual(requests[0][0], "POST")

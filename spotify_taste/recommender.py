@@ -271,46 +271,34 @@ def parse_recommendations(
     try:
         parsed = json.loads(cleaned)
     except json.JSONDecodeError as exc:
-        match = re.search(r"(\{.*\}|\[.*\])", cleaned, re.DOTALL)
+        match = re.search(r"\{.*\}", cleaned, re.DOTALL)
         if not match:
             raise RuntimeError(f"LLM returned invalid JSON: {exc}") from exc
         try:
-            parsed = json.loads(match.group(1))
+            parsed = json.loads(match.group(0))
         except json.JSONDecodeError as inner_exc:
             raise RuntimeError(f"LLM returned invalid JSON: {inner_exc}") from inner_exc
 
-    items: Any
+    if not isinstance(parsed, dict):
+        raise RuntimeError("LLM returned an unexpected JSON payload.")
+    items: list[Any] = []
+    for key in ("known_artist_recommendations", "new_artist_recommendations"):
+        part = parsed.get(key)
+        if not isinstance(part, list):
+            raise RuntimeError(
+                "LLM JSON response did not contain both recommendation arrays."
+            )
+        items.extend(part)
     playlist_name: str | None = None
     playlist_description: str | None = None
-    if isinstance(parsed, list):
-        items = parsed
-    elif isinstance(parsed, dict):
-        split_keys = ("known_artist_recommendations", "new_artist_recommendations")
-        if "recommendations" in parsed:
-            items = parsed.get("recommendations")
-        elif any(key in parsed for key in split_keys):
-            items = []
-            for key in split_keys:
-                part = parsed.get(key) or []
-                if not isinstance(part, list):
-                    items = None
-                    break
-                items.extend(part)
-        else:
-            items = parsed.get("songs") or parsed.get("tracks")
-        raw_name = parsed.get("playlist_name")
-        if isinstance(raw_name, str):
-            cleaned_name = " ".join(raw_name.strip().strip("\"'").split())
-            playlist_name = cleaned_name[:80] or None
-        raw_description = parsed.get("playlist_description")
-        if isinstance(raw_description, str):
-            cleaned_description = " ".join(raw_description.strip().split())
-            playlist_description = cleaned_description[:300] or None
-    else:
-        items = None
-
-    if not isinstance(items, list):
-        raise RuntimeError("LLM JSON response did not contain a 'recommendations' list.")
+    raw_name = parsed.get("playlist_name")
+    if isinstance(raw_name, str):
+        cleaned_name = " ".join(raw_name.strip().strip("\"'").split())
+        playlist_name = cleaned_name[:80] or None
+    raw_description = parsed.get("playlist_description")
+    if isinstance(raw_description, str):
+        cleaned_description = " ".join(raw_description.strip().split())
+        playlist_description = cleaned_description[:300] or None
 
     suggestions: list[Suggestion] = []
     seen: set[tuple[str, str]] = set()
@@ -328,11 +316,6 @@ def parse_recommendations(
         seen.add(suggestion.dedup_key)
         suggestions.append(suggestion)
     return suggestions, playlist_name, playlist_description
-
-
-def parse_suggestions(raw_text: str) -> list[Suggestion]:
-    """Parse LLM JSON output into deduplicated Suggestion objects."""
-    return parse_recommendations(raw_text)[0]
 
 
 def _post_json(
@@ -609,13 +592,6 @@ def _parse_id_list(items: list[Any], max_id: int) -> list[int]:
             seen.add(value)
             ids.append(value)
     return ids
-
-
-def parse_keep_ids(raw_text: str, max_id: int) -> list[int]:
-    parsed = _parse_llm_json(raw_text)
-    if not isinstance(parsed.get("keep_ids"), list):
-        raise RuntimeError("LLM JSON response did not contain a 'keep_ids' list.")
-    return _parse_id_list(parsed["keep_ids"], max_id)
 
 
 def parse_refine_selection(

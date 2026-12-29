@@ -49,9 +49,6 @@ class OfflineSpotifyClient:
             artists=(artist.strip(),),
             album="",
             url="",
-            explicit=False,
-            release_year=None,
-            duration_ms=None,
         )
 
     def __getattr__(self, name: str):

@@ -23,12 +23,10 @@ class TasteStoreTest(unittest.TestCase):
             artists=("The Artist", "Guest"),
             album="Album",
             url="https://open.spotify.com/track/t1",
-            explicit=True,
             release_year=1999,
-            duration_ms=210_000,
         )
 
-    def _record_run(self, dry_run: bool) -> int:
+    def _record_run(self, dry_run: bool, tracks=None) -> int:
         return self.store.record_run(
             provider="gemini",
             model="gemini-3.5-flash",
@@ -39,19 +37,18 @@ class TasteStoreTest(unittest.TestCase):
             playlist_id=None if dry_run else "pl1",
             playlist_name=None if dry_run else "My Finds",
             playlist_url=None if dry_run else "https://open.spotify.com/playlist/pl1",
+            tracks=tracks,
         )
 
     def test_recorded_created_run_excludes_tracks(self):
-        run_id = self._record_run(dry_run=False)
-        self.store.record_generated_tracks(run_id, [self.track])
+        self._record_run(dry_run=False, tracks=[self.track])
 
         self.assertEqual(self.store.excluded_track_ids(), {"t1"})
         expected_key = (normalize_title(self.track.name), normalize_text(self.track.primary_artist))
         self.assertEqual(self.store.excluded_dedup_keys(), {expected_key})
 
     def test_dry_run_does_not_exclude(self):
-        run_id = self._record_run(dry_run=True)
-        self.store.record_generated_tracks(run_id, [self.track])
+        self._record_run(dry_run=True, tracks=[self.track])
 
         self.assertEqual(self.store.excluded_track_ids(), set())
         self.assertEqual(self.store.excluded_dedup_keys(), set())
@@ -88,7 +85,21 @@ class TasteStoreTest(unittest.TestCase):
         columns = {row[1] for row in conn.execute("PRAGMA table_info(search_cache)")}
         version = conn.execute("PRAGMA user_version").fetchone()[0]
         conn.close()
-        self.assertTrue({"explicit", "release_year", "duration_ms"} <= columns)
+        self.assertEqual(
+            columns,
+            {
+                "norm_title",
+                "norm_artist",
+                "track_id",
+                "uri",
+                "name",
+                "artists_json",
+                "album",
+                "url",
+                "release_year",
+                "cached_at",
+            },
+        )
         self.assertEqual(version, 6)
 
     def test_sample_cache_round_trip_and_miss(self):
@@ -134,9 +145,7 @@ class TasteStoreTest(unittest.TestCase):
             album="Album A",
             url="https://open.spotify.com/track/a1",
             added_at="2026-01-01T00:00:00Z",
-            explicit=False,
             release_year=2001,
-            duration_ms=123_000,
         )
         second = Track(
             id="b2",
@@ -146,9 +155,7 @@ class TasteStoreTest(unittest.TestCase):
             album="Album B",
             url="https://open.spotify.com/track/b2",
             added_at="2026-02-02T00:00:00Z",
-            explicit=True,
             release_year=2002,
-            duration_ms=234_000,
         )
         self.assertIsNone(self.store.get_liked_tracks_cache(max_age_seconds=100))
 
@@ -188,12 +195,13 @@ class TasteStoreTest(unittest.TestCase):
         track = Track(
             id="u1", uri="u:u1", name="夜に駆ける", artists=("YOASOBI",)
         )
-        store.record_created_run(
+        store.record_run(
             provider="opencode",
             model="m",
             seed=None,
             temperature=0.9,
             theme=None,
+            dry_run=False,
             playlist_id="pl1",
             playlist_name="List",
             playlist_url="url",

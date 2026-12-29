@@ -1,6 +1,6 @@
 # spotify-taste-playlist
 
-Zero-dependency Python CLI that reads your Spotify Liked Songs, asks an LLM for new tracks matching your taste, and creates or updates a Spotify playlist.
+Zero-dependency Python CLI that reads your Spotify Liked Songs, asks an LLM for new tracks matching your taste, and creates or appends to a Spotify playlist.
 
 ## Requirements
 
@@ -58,7 +58,7 @@ Common flags:
 - One LLM request returns recommendations plus a playlist name and one-sentence description. Known-artist and new-artist picks are requested in separate arrays, with at most one song per primary artist. The date is appended to the playlist name.
 - Final selected tracks are shuffled before printing/creating/appending to the playlist (`--seed` makes the order reproducible).
 - Suggestions are resolved on Spotify, preferring album versions over live recordings, and deduplicated against Liked Songs and previously generated playlists (remaster/edition suffixes ignored).
-- Song sampling is recency-weighted; the prompt shows a random sample of 25 liked artists with song counts, and the sampled Liked Songs grouped by artist.
+- Song sampling is recency-weighted; the prompt shows 25 liked artists with song counts, and the sampled Liked Songs grouped by artist.
 - When `--vibe` or genre flags are set, a pre-filter LLM call over the full Liked Songs and Liked Artists lists selects vibe/genre-relevant tracks (up to 60% of the prompt sample) and up to 25 liked artists for the `LIKED ARTISTS SAMPLE`; the remaining tracks are filled with the normal sampler. Results are cached in SQLite; `--no-refine-sample` disables this.
 - Your Liked Songs, run history, and search cache live in SQLite at `~/.config/spotify-taste-playlist/app.db`. Dry runs never exclude tracks.
 - Liked Songs are cached for 2 days to avoid refetching them from Spotify on every run; if refreshing fails (e.g. rate limit), the CLI warns and falls back to the stale cached list.

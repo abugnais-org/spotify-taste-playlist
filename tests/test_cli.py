@@ -743,7 +743,7 @@ class CliTest(unittest.TestCase):
     def test_created_run_excludes_previously_generated_tracks(self):
         rec = Track(id="r1", uri="spotify:track:r1", name="New Song", artists=("New Art",))
         store = TasteStore(self.db_path)
-        run_id = store.record_run(
+        store.record_run(
             provider="gemini",
             model="gemini-3.5-flash",
             seed=None,
@@ -753,12 +753,12 @@ class CliTest(unittest.TestCase):
             playlist_id="pl0",
             playlist_name="Earlier",
             playlist_url="https://open.spotify.com/playlist/pl0",
+            tracks=[rec],
         )
-        store.record_generated_tracks(run_id, [rec])
 
         code, mock_gen, _, _, _, _ = self._invoke_cli(
             [
-                "--count", "1", 
+                "--count", "1",
                 "--seed", "7",
                 "--vibe", "running", "--avoid", "Bad Artist",
             ]
@@ -840,7 +840,7 @@ class CliTest(unittest.TestCase):
     def test_created_recording_failure_still_prints_playlist_url(self):
         with patch.object(
             TasteStore,
-            "record_created_run",
+            "record_run",
             side_effect=sqlite3.OperationalError("disk full"),
         ):
             code, _, _, stdout, stderr, _ = self._invoke_cli(

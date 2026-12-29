@@ -62,12 +62,6 @@ def _parse_track(raw: dict[str, Any] | None, added_at: str = "") -> Track | None
     external_urls = raw.get("external_urls") or {}
     release_date = str(album_obj.get("release_date") or "")
     release_year = int(release_date[:4]) if release_date[:4].isdigit() else None
-    duration_raw = raw.get("duration_ms")
-    duration_ms = (
-        int(duration_raw)
-        if isinstance(duration_raw, (int, float)) and not isinstance(duration_raw, bool)
-        else None
-    )
     return Track(
         id=str(track_id),
         uri=str(uri),
@@ -76,9 +70,7 @@ def _parse_track(raw: dict[str, Any] | None, added_at: str = "") -> Track | None
         album=str(album_obj.get("name", "")),
         url=str(external_urls.get("spotify", "")),
         added_at=added_at,
-        explicit=bool(raw.get("explicit")),
         release_year=release_year,
-        duration_ms=duration_ms,
     )
 
 
@@ -101,10 +93,6 @@ def _artist_match_rank(candidate: Track, expected_artist: str) -> int | None:
         ):
             best = 1 if best is None else best
     return best
-
-
-def _artist_matches(candidate: Track, expected_artist: str) -> bool:
-    return _artist_match_rank(candidate, expected_artist) is not None
 
 
 def _pick_best_match(candidates: list[Track], title: str, artist: str) -> Track | None:
@@ -203,7 +191,7 @@ class SpotifyClient:
                         ) from exc
                     self._sleep(max(retry_after, 0.5))
                     continue
-                if exc.code >= 500 and method in ("GET", "HEAD") and attempt < MAX_RETRIES:
+                if exc.code >= 500 and method == "GET" and attempt < MAX_RETRIES:
                     self._sleep(0.5 * (attempt + 1))
                     continue
                 body = exc.read().decode("utf-8", errors="replace")
@@ -220,7 +208,7 @@ class SpotifyClient:
             except OSError as exc:
                 # Never retry non-idempotent methods after an ambiguous network failure;
                 # the server may already have processed the request.
-                if method in ("GET", "HEAD") and attempt < MAX_RETRIES:
+                if method == "GET" and attempt < MAX_RETRIES:
                     self._sleep(0.5 * (attempt + 1))
                     continue
                 detail = exc.reason if isinstance(exc, URLError) else str(exc)
@@ -270,7 +258,7 @@ class SpotifyClient:
         return None
 
     def get_playlist_tracks(self, playlist_id: str) -> tuple[str, list[Track]]:
-        """Fetch a playlist's name and every track in it (for history import)."""
+        """Fetch a playlist's name and every track in it."""
         meta = self._request("GET", f"/playlists/{playlist_id}")
         name = str(meta.get("name") or playlist_id)
         tracks: list[Track] = []
@@ -326,7 +314,6 @@ class SpotifyClient:
         self,
         name: str,
         description: str = "",
-        public: bool = False,
     ) -> dict[str, Any]:
         """Create a playlist for the current user via POST /v1/me/playlists."""
         return self._request(
@@ -335,7 +322,7 @@ class SpotifyClient:
             payload={
                 "name": name,
                 "description": description,
-                "public": public,
+                "public": False,
             },
         )
 
@@ -373,9 +360,8 @@ class SpotifyClient:
         name: str,
         tracks: list[Track],
         description: str = "",
-        public: bool = False,
     ) -> Playlist:
-        created = self.create_playlist(name=name, description=description, public=public)
+        created = self.create_playlist(name=name, description=description)
         playlist_id_raw = created.get("id") if isinstance(created, dict) else None
         if not playlist_id_raw:
             raise RuntimeError(f"Spotify returned an invalid playlist response: {created}")

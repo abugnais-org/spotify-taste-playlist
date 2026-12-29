@@ -781,12 +781,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                 tracks=add_error.added_tracks,
             )
             try:
-                store.record_created_run(
+                store.record_run(
                     provider=provider,
                     model=model,
                     seed=args.seed,
                     temperature=LLM_TEMPERATURE,
                     theme=args.vibe,
+                    dry_run=False,
                     playlist_id=partial.id,
                     playlist_name=partial.name,
                     playlist_url=partial.url,
@@ -815,12 +816,13 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         assert playlist is not None
         try:
-            store.record_created_run(
+            store.record_run(
                 provider=provider,
                 model=model,
                 seed=args.seed,
                 temperature=LLM_TEMPERATURE,
                 theme=args.vibe,
+                dry_run=False,
                 playlist_id=playlist.id,
                 playlist_name=playlist.name,
                 playlist_url=playlist.url,
