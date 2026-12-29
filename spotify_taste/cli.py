@@ -370,16 +370,6 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
-        "--import-playlist",
-        action="append",
-        default=None,
-        metavar="URL_OR_ID",
-        help=(
-            "Import a playlist's tracks into history and exit, so they're not recommended "
-            "again (repeatable; needs playlist-read-private, so run --logout once after upgrading)."
-        ),
-    )
-    parser.add_argument(
         "--allow-repeats",
         action="store_true",
         help="Allow tracks from previously generated playlists to be recommended again.",
@@ -467,7 +457,6 @@ def _run_metadata(
         "prefer_genres": args.prefer_genre,
         "bpm_min": args.bpm_min,
         "bpm_max": args.bpm_max,
-        "imported_playlists": args.import_playlist,
         "update_playlist": args.update,
         "refine_sample": (
             not args.no_refine_sample
@@ -592,32 +581,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             open_browser=not args.no_browser,
         )
         spotify = SpotifyClient(access_token)
-
-        for playlist_spec in args.import_playlist or []:
-            playlist_id = extract_playlist_id(playlist_spec)
-            try:
-                playlist_name, playlist_tracks = spotify.get_playlist_tracks(playlist_id)
-                store.record_created_run(
-                    provider="import",
-                    model="",
-                    seed=None,
-                    temperature=0.0,
-                    theme=None,
-                    playlist_id=playlist_id,
-                    playlist_name=playlist_name,
-                    playlist_url=f"https://open.spotify.com/playlist/{playlist_id}",
-                    tracks=playlist_tracks,
-                )
-            except (OSError, sqlite3.Error) as exc:
-                print(
-                    f"Error: could not import playlist {playlist_id} into history: {exc}",
-                    file=sys.stderr,
-                )
-                return 1
-            print(f"Imported {len(playlist_tracks)} tracks from playlist '{playlist_name}'.")
-
-        if args.import_playlist:
-            return 0
 
         rolling: dict | None = None
         if args.update:

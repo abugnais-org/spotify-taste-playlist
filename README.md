@@ -31,7 +31,7 @@ python3 -m spotify_taste.cli --vibe "running"   # steer picks toward a vibe/acti
 python3 -m spotify_taste.cli --update "Running Mix" --vibe running   # append to a rolling playlist
 ```
 
-Offline prompt/LLM testing (no Spotify API calls, uses cached Liked Songs; normal flags work except `--update`, `--import-playlist`, `--logout`):
+Offline prompt/LLM testing (no Spotify API calls, uses cached Liked Songs; normal flags work except `--update`, `--logout`):
 
 ```bash
 python3 scripts/offline_dry_run.py --vibe "sunday afternoon" --prefer-genre soul --prefer-genre jazz
@@ -49,7 +49,6 @@ Common flags:
 - `--prefer-genre GENRE` — ask the model to favor a genre/subgenre, e.g. `rock`, `metal`, `soul` (repeatable; prompt-only)
 - `--bpm-min` / `--bpm-max` — prompt-guided tempo range (estimated, not a hard filter)
 - `--update NAME_OR_URL` — rolling playlist: append new tracks to the existing playlist, or create it with that exact name if missing
-- `--import-playlist URL_OR_ID` — import an existing playlist's tracks into history and exit (so they're excluded in future runs)
 - `--public`, `--avoid ARTIST`, `--seed`, `--temperature`, `--provider`, `--model`
 - `--max-liked-in-prompt`, `--half-life-days`, `--max-per-artist`, `--allow-repeats`
 - `--no-refine-sample`, `--no-browser`, `--logout`
@@ -65,7 +64,7 @@ Common flags:
 - Your Liked Songs, run history, and search cache live in SQLite at `~/.config/spotify-taste-playlist/app.db`. Dry runs never exclude tracks.
 - Liked Songs are cached for 2 days to avoid refetching them from Spotify on every run; if refreshing fails (e.g. rate limit), the CLI warns and falls back to the stale cached list.
 - Run artifacts (exact prompts, suggestions, metadata) are saved privately under `~/.config/spotify-taste-playlist/runs/` (dirs `0700`, files `0600`).
-- `--update` and `--import-playlist` require the `playlist-read-private` scope; if your cached token predates it, run `--logout` once to re-authorize.
+- `--update` requires the `playlist-read-private` scope; if your cached token predates it, run `--logout` once to re-authorize.
 - Built for Spotify's 2026 Web API rules (no deprecated `/recommendations`, `/audio-features`, `/related-artists`, or `/artists/{id}/top-tracks` endpoints).
 
 To schedule weekly runs, point launchd/cron at `python3 -m spotify_taste.cli --update "Running Mix" --vibe running`.

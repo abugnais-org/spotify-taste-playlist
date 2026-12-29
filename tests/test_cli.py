@@ -213,6 +213,7 @@ class CliTest(unittest.TestCase):
             ["--description", "X"],
             ["--artifacts-dir", "/tmp/x"],
             ["--no-artifacts"],
+            ["--import-playlist", "abc"],
         ):
             with patch("sys.stderr", new=io.StringIO()):
                 with self.assertRaises(SystemExit) as ctx:
@@ -623,32 +624,6 @@ class CliTest(unittest.TestCase):
         add_args = mock_add.call_args
         self.assertEqual(add_args.args[0], playlist_id)
         self.assertEqual([t.id for t in add_args.args[1]], ["r1"])
-
-    def test_import_playlist_imports_and_exits_without_generating(self):
-        old = Track(id="old1", uri="spotify:track:old1", name="Old Song", artists=("Old Artist",))
-        with patch.object(
-            cli.SpotifyClient, "get_playlist_tracks", return_value=("Old Mix", [old])
-        ) as mock_playlist:
-            code, mock_gen, mock_build, stdout, _, _ = self._invoke_cli(
-                ["--import-playlist", "https://open.spotify.com/playlist/abc123xyz"]
-            )
-
-        self.assertEqual(code, 0)
-        mock_playlist.assert_called_once_with("abc123xyz")
-        mock_gen.assert_not_called()
-        mock_build.assert_not_called()
-        self.assertIn("Imported 1 tracks", stdout)
-        store = TasteStore(self.db_path)
-        self.assertIn("old1", store.excluded_track_ids())
-
-        code, mock_gen, _, _, _, _ = self._invoke_cli(["--count", "1", "--dry-run"])
-        self.assertEqual(code, 0)
-        kwargs = mock_gen.call_args.kwargs
-        self.assertIn("old1", kwargs["excluded_track_ids"])
-        self.assertIn(
-            (normalize_title(old.name), normalize_text(old.primary_artist)),
-            kwargs["excluded_dedup_keys"],
-        )
 
     def test_partial_playlist_failure_reports_url_and_records_history(self):
         from spotify_taste.spotify import PlaylistAddError
