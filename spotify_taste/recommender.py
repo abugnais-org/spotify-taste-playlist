@@ -131,6 +131,7 @@ def build_prompt(
     rng: random.Random | None = None,
     vibe: str | None = None,
     avoid_artists: Sequence[str] | None = None,
+    used_artists: Sequence[str] | None = None,
     half_life_days: float = 365.0,
     max_per_artist: int = 0,
     new_artist_ratio: float = 0.5,
@@ -214,13 +215,20 @@ def build_prompt(
             f"AVOID ARTISTS: {', '.join(avoid_artists)} (do NOT recommend songs by them)",
             "",
         ]
+    if used_artists:
+        sections += [
+            "ARTISTS ALREADY USED (DO NOT RECOMMEND ANY SONG BY THESE ARTISTS):",
+            *(f"- {artist}" for artist in used_artists),
+            "",
+        ]
 
     sections += [
         "CONSTRAINTS:",
         f"1. Exact count: Return exactly {count} unique songs, numbered 1 to {count}.",
         "2. No duplicates: Do not recommend any song already in the user's Liked Songs "
         "— including alternate editions/remasters and Liked Songs not shown in the sample below.",
-        "3. Artist cap: Maximum 1 song per primary artist.",
+        "3. Artist cap: Maximum 1 song per primary artist across the entire playlist; "
+        "never reuse an artist already selected.",
         f"4. Artist mix: Put exactly {prompt_known_count} songs by artists found in LIKED ARTISTS "
         "in known_artist_recommendations, and exactly "
         f"{prompt_new_count} songs by NEW artists not in LIKED ARTISTS in new_artist_recommendations.",
@@ -751,6 +759,7 @@ def generate_unique_tracks(
             rng=rng,
             vibe=vibe,
             avoid_artists=avoid_artists,
+            used_artists=[t.primary_artist for t in selected if t.primary_artist],
             half_life_days=half_life_days,
             max_per_artist=max_per_artist,
             new_artist_ratio=new_artist_ratio,

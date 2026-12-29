@@ -398,6 +398,65 @@ class RecommenderTest(unittest.TestCase):
             "LIKED SONGS SAMPLE (DO NOT RECOMMEND ANY LIKED SONG):", prompt
         )
 
+    def test_build_prompt_lists_used_artists(self):
+        liked = [Track(id="1", uri="u1", name="Song", artists=("Artist",))]
+        prompt = build_prompt(liked, 3, used_artists=["Adele", "Oasis"])
+        self.assertIn(
+            "ARTISTS ALREADY USED (DO NOT RECOMMEND ANY SONG BY THESE ARTISTS):\n"
+            "- Adele\n- Oasis",
+            prompt,
+        )
+        self.assertIn("artist already selected", prompt)
+
+    def test_generate_unique_tracks_prompts_used_artists_in_later_rounds(self):
+        liked = [
+            Track(id="l1", uri="u:l1", name="Liked Song", artists=("Liked Artist",))
+        ]
+        search_map = {
+            ("Fresh One", "Fresh Artist One"): Track(
+                id="f1", uri="u:f1", name="Fresh One", artists=("Fresh Artist One",)
+            ),
+            ("Fresh Two", "Fresh Artist Two"): Track(
+                id="f2", uri="u:f2", name="Fresh Two", artists=("Fresh Artist Two",)
+            ),
+        }
+        prompts = []
+        rounds = [
+            [
+                Suggestion("Liked Song", "Liked Artist", "liked"),
+                Suggestion("Fresh One", "Fresh Artist One", "new"),
+            ],
+            [
+                Suggestion("Fresh Two", "Fresh Artist Two", "new"),
+            ],
+        ]
+        idx = 0
+
+        def fake_suggest(prompt, **kwargs):
+            nonlocal idx
+            prompts.append(prompt)
+            result = rounds[idx]
+            idx += 1
+            return result
+
+        selected, _, _, _ = generate_unique_tracks(
+            liked,
+            _FakeSearcher(search_map),
+            provider="opencode",
+            api_key="k",
+            model="m",
+            target_count=2,
+            suggest_fn=fake_suggest,
+            new_artist_ratio=1,
+        )
+        self.assertEqual([t.id for t in selected], ["f1", "f2"])
+        self.assertEqual(len(prompts), 2)
+        self.assertIn(
+            "ARTISTS ALREADY USED (DO NOT RECOMMEND ANY SONG BY THESE ARTISTS):\n"
+            "- Fresh Artist One",
+            prompts[1],
+        )
+
     def test_build_refine_prompt_lists_all_liked_songs(self):
         liked = [
             Track(id="1", uri="u1", name="First Song", artists=("Artist One",)),
