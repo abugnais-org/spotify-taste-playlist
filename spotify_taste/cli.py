@@ -301,13 +301,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="Exclude live recordings from the playlist.",
     )
     parser.add_argument(
-        "--no-explicit",
-        "--clean",
-        dest="no_explicit",
-        action="store_true",
-        help="Exclude tracks with explicit lyrics (alias: --clean).",
-    )
-    parser.add_argument(
         "--min-year",
         type=int,
         default=None,
@@ -332,12 +325,6 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="GENRE",
         help="Ask the model to favor a genre/style, e.g. rock, metal, or soul (repeatable).",
-    )
-    parser.add_argument(
-        "--max-track-minutes",
-        type=float,
-        default=None,
-        help="Exclude tracks longer than this many minutes.",
     )
     parser.add_argument(
         "--bpm-min",
@@ -439,10 +426,8 @@ def _run_metadata(
         "max_per_artist": args.max_per_artist,
         "new_artist_ratio": args.new_artist_ratio,
         "exclude_live": args.exclude_live,
-        "no_explicit": args.no_explicit,
         "min_year": args.min_year,
         "max_year": args.max_year,
-        "max_track_minutes": args.max_track_minutes,
         "exclude_genres": args.exclude_genre,
         "prefer_genres": args.prefer_genre,
         "bpm_min": args.bpm_min,
@@ -511,10 +496,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         and args.min_year > args.max_year
     ):
         print("Error: --min-year cannot be greater than --max-year.", file=sys.stderr)
-        return 1
-
-    if args.max_track_minutes is not None and args.max_track_minutes <= 0:
-        print("Error: --max-track-minutes must be greater than 0.", file=sys.stderr)
         return 1
 
     if (args.bpm_min is not None and args.bpm_min <= 0) or (
@@ -701,10 +682,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             on_round=record_round if recorder is not None else None,
             new_artist_ratio=args.new_artist_ratio,
             exclude_live=args.exclude_live,
-            exclude_explicit=args.no_explicit,
             min_year=args.min_year,
             max_year=args.max_year,
-            max_track_minutes=args.max_track_minutes,
             exclude_genres=args.exclude_genre,
             prefer_genres=args.prefer_genre,
             sample_override=sample_override,

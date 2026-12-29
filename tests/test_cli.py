@@ -210,6 +210,9 @@ class CliTest(unittest.TestCase):
             ["--import-playlist", "abc"],
             ["--public"],
             ["--temperature", "3"],
+            ["--clean"],
+            ["--no-explicit"],
+            ["--max-track-minutes", "5"],
         ):
             with patch("sys.stderr", new=io.StringIO()):
                 with self.assertRaises(SystemExit) as ctx:
@@ -252,29 +255,22 @@ class CliTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("--min-year", stderr.getvalue())
 
-    def test_max_track_minutes_nonpositive_returns_error(self):
-        with patch("sys.stderr", new=io.StringIO()) as stderr:
-            code = cli.main(["--max-track-minutes", "0"])
-        self.assertEqual(code, 1)
-        self.assertIn("--max-track-minutes", stderr.getvalue())
-
     def test_quick_win_flags_reach_generation(self):
         code, mock_gen, _, _, _, _ = self._invoke_cli(
             [
-                "--count", "1", 
-                "--new-artist-ratio", "0.7", "--exclude-live", "--clean",
+                "--count", "1",
+                "--new-artist-ratio", "0.7", "--exclude-live",
                 "--min-year", "1990", "--max-year", "2020",
-                "--max-track-minutes", "6",
             ]
         )
         self.assertEqual(code, 0)
         kwargs = mock_gen.call_args.kwargs
         self.assertEqual(kwargs["new_artist_ratio"], 0.7)
         self.assertTrue(kwargs["exclude_live"])
-        self.assertTrue(kwargs["exclude_explicit"])
         self.assertEqual(kwargs["min_year"], 1990)
         self.assertEqual(kwargs["max_year"], 2020)
-        self.assertEqual(kwargs["max_track_minutes"], 6.0)
+        self.assertNotIn("exclude_explicit", kwargs)
+        self.assertNotIn("max_track_minutes", kwargs)
 
     def test_bpm_flags_reach_generation(self):
         code, mock_gen, _, _, _, _ = self._invoke_cli(

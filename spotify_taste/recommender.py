@@ -717,10 +717,8 @@ def generate_unique_tracks(
     on_round: Callable[[dict], None] | None = None,
     new_artist_ratio: float = 0.5,
     exclude_live: bool = False,
-    exclude_explicit: bool = False,
     min_year: int | None = None,
     max_year: int | None = None,
-    max_track_minutes: float | None = None,
     bpm_min: int | None = None,
     bpm_max: int | None = None,
     exclude_genres: Sequence[str] | None = None,
@@ -853,8 +851,6 @@ def generate_unique_tracks(
             filter_reason = None
             if exclude_live and is_live_title(track.name):
                 filter_reason = "live recording"
-            elif exclude_explicit and track.explicit:
-                filter_reason = "explicit lyrics"
             elif (
                 min_year is not None
                 and track.release_year is not None
@@ -867,13 +863,6 @@ def generate_unique_tracks(
                 and track.release_year > max_year
             ):
                 filter_reason = f"released {track.release_year} (after {max_year})"
-            elif (
-                max_track_minutes is not None
-                and track.duration_ms is not None
-                and track.duration_ms > max_track_minutes * 60_000
-            ):
-                minutes = track.duration_ms / 60_000
-                filter_reason = f"length {minutes:.1f}m exceeds {max_track_minutes:g}m"
             if filter_reason:
                 entry["outcome"] = "filtered"
                 entry["detail"] = filter_reason

@@ -1036,15 +1036,12 @@ class RecommenderTest(unittest.TestCase):
         liked = [Track(id="l1", uri="u:l1", name="Liked Song", artists=("Liked Artist",))]
         candidates = {
             ("Live Track - Live", "New A"): {"id": "live", "name": "Live Track - Live"},
-            ("Explicit Track", "New B"): {"id": "explicit", "name": "Explicit Track", "explicit": True},
             ("Old Track", "New C"): {"id": "old", "name": "Old Track", "release_year": 1990},
             ("Future Track", "New D"): {"id": "future", "name": "Future Track", "release_year": 2024},
-            ("Long Track", "New E"): {"id": "long", "name": "Long Track", "duration_ms": 400_000},
             ("Good Track", "New F"): {
                 "id": "good",
                 "name": "Good Track",
                 "release_year": 2010,
-                "duration_ms": 200_000,
             },
         }
         search_map = {
@@ -1066,19 +1063,15 @@ class RecommenderTest(unittest.TestCase):
             suggest_fn=fake_suggest,
             new_artist_ratio=0,
             exclude_live=True,
-            exclude_explicit=True,
             min_year=2000,
             max_year=2020,
-            max_track_minutes=5,
             on_round=events.append,
         )
         self.assertEqual([t.id for t in selected], ["good"])
         details = {s["title"]: (s["outcome"], s["detail"]) for s in events[0]["suggestions"]}
         self.assertEqual(details["Live Track - Live"], ("filtered", "live recording"))
-        self.assertEqual(details["Explicit Track"], ("filtered", "explicit lyrics"))
         self.assertEqual(details["Old Track"], ("filtered", "released 1990 (before 2000)"))
         self.assertEqual(details["Future Track"], ("filtered", "released 2024 (after 2020)"))
-        self.assertEqual(details["Long Track"], ("filtered", "length 6.7m exceeds 5m"))
         self.assertEqual(details["Good Track"], ("selected", ""))
 
     def test_generate_unique_tracks_asks_larger_overfetch_batch(self):

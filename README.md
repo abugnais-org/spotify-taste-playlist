@@ -44,7 +44,7 @@ Common flags:
 - `--vibe TEXT` — activity/mood/setting (e.g. running, chilling, gym workout, dinner, road trip); `--theme` is an alias
 - `--count N` — tracks per run (default 20)
 - `--new-artist-ratio 0.5` — share of tracks from artists **not** in your Liked Songs (default 0.5)
-- `--exclude-live`, `--clean` (`--no-explicit`), `--min-year`, `--max-year`, `--max-track-minutes` — track filters
+- `--exclude-live`, `--min-year`, `--max-year` — track filters
 - `--exclude-genre GENRE` — ask the model to avoid a genre/subgenre, e.g. `rap` or `hip-hop` (repeatable; prompt-only)
 - `--prefer-genre GENRE` — ask the model to favor a genre/subgenre, e.g. `rock`, `metal`, `soul` (repeatable; prompt-only)
 - `--bpm-min` / `--bpm-max` — prompt-guided tempo range (estimated, not a hard filter)
