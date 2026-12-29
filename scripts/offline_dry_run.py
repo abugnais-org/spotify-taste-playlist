@@ -153,7 +153,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         if result is not None:
             pool_limit = max(
-                1, int(args.max_liked_in_prompt * cli.REFINE_CURATED_RATIO)
+                1, int(cli.MAX_LIKED_IN_PROMPT * cli.REFINE_CURATED_RATIO)
             )
             cache_key = cli._refine_cache_key(
                 liked_tracks,

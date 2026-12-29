@@ -50,7 +50,6 @@ Common flags:
 - `--bpm-min` / `--bpm-max` — prompt-guided tempo range (estimated, not a hard filter)
 - `--update NAME_OR_URL` — rolling playlist: append new tracks to the existing playlist, or create it with that exact name if missing
 - `--avoid ARTIST`, `--seed`, `--provider`, `--model`
-- `--max-liked-in-prompt`, `--half-life-days`, `--max-per-artist`, `--allow-repeats`
 - `--no-refine-sample`, `--no-browser`, `--logout`
 
 ## How it works

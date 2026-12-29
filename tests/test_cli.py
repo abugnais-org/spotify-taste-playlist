@@ -213,35 +213,23 @@ class CliTest(unittest.TestCase):
             ["--clean"],
             ["--no-explicit"],
             ["--max-track-minutes", "5"],
+            ["--max-liked-in-prompt", "5"],
+            ["--half-life-days", "30"],
+            ["--max-per-artist", "2"],
+            ["--allow-repeats"],
         ):
             with patch("sys.stderr", new=io.StringIO()):
                 with self.assertRaises(SystemExit) as ctx:
                     parser.parse_args(argv)
             self.assertEqual(ctx.exception.code, 2)
 
-    def test_sampling_flags_reach_generation(self):
-        code, mock_gen, _, _, _, _ = self._invoke_cli(
-            [
-                "--count", "1", 
-                "--half-life-days", "30", "--max-per-artist", "2",
-            ]
-        )
+    def test_default_sampling_reaches_generation(self):
+        code, mock_gen, _, _, _, _ = self._invoke_cli(["--count", "1"])
         self.assertEqual(code, 0)
         kwargs = mock_gen.call_args.kwargs
-        self.assertEqual(kwargs["half_life_days"], 30.0)
-        self.assertEqual(kwargs["max_per_artist"], 2)
-
-    def test_negative_half_life_returns_error(self):
-        with patch("sys.stderr", new=io.StringIO()) as stderr:
-            code = cli.main(["--half-life-days", "-1"])
-        self.assertEqual(code, 1)
-        self.assertIn("--half-life-days", stderr.getvalue())
-
-    def test_negative_max_per_artist_returns_error(self):
-        with patch("sys.stderr", new=io.StringIO()) as stderr:
-            code = cli.main(["--max-per-artist", "-1"])
-        self.assertEqual(code, 1)
-        self.assertIn("--max-per-artist", stderr.getvalue())
+        self.assertEqual(kwargs["half_life_days"], 365.0)
+        self.assertEqual(kwargs["max_per_artist"], 0)
+        self.assertEqual(kwargs["max_liked_in_prompt"], 250)
 
     def test_new_artist_ratio_out_of_range_returns_error(self):
         with patch("sys.stderr", new=io.StringIO()) as stderr:
@@ -329,10 +317,11 @@ class CliTest(unittest.TestCase):
         rec = Track(id="r1", uri="spotify:track:r1", name="New Song", artists=("New Art",))
         args = [
             "--count", "1", "--dry-run", "--vibe", "running",
-            "--max-liked-in-prompt", "5", "--seed", "42",
+            "--seed", "42",
         ]
         fake_cfg = self._fake_config()
         with (
+            patch.object(cli, "MAX_LIKED_IN_PROMPT", 5),
             patch.object(cli.AppConfig, "from_env", return_value=fake_cfg),
             patch.object(cli, "get_access_token", return_value="tok"),
             patch.object(cli.SpotifyClient, "get_all_liked_tracks", return_value=liked),
@@ -359,6 +348,7 @@ class CliTest(unittest.TestCase):
         self.assertEqual(set(artists), {f"Artist {i}" for i in range(10)})
 
         with (
+            patch.object(cli, "MAX_LIKED_IN_PROMPT", 5),
             patch.object(cli.AppConfig, "from_env", return_value=fake_cfg),
             patch.object(cli, "get_access_token", return_value="tok"),
             patch.object(cli.SpotifyClient, "get_all_liked_tracks", return_value=liked),
@@ -391,6 +381,7 @@ class CliTest(unittest.TestCase):
         rec = Track(id="r1", uri="spotify:track:r1", name="New Song", artists=("New Art",))
         fake_cfg = self._fake_config()
         with (
+            patch.object(cli, "MAX_LIKED_IN_PROMPT", 5),
             patch.object(cli.AppConfig, "from_env", return_value=fake_cfg),
             patch.object(cli, "get_access_token", return_value="tok"),
             patch.object(cli.SpotifyClient, "get_all_liked_tracks", return_value=liked),
@@ -406,7 +397,6 @@ class CliTest(unittest.TestCase):
             code = cli.main(
                 [
                     "--count", "1", "--dry-run", "--vibe", "running",
-                    "--max-liked-in-prompt", "5",
                 ]
             )
 
@@ -428,6 +418,7 @@ class CliTest(unittest.TestCase):
         rec = Track(id="r1", uri="spotify:track:r1", name="New Song", artists=("New Art",))
         fake_cfg = self._fake_config()
         with (
+            patch.object(cli, "MAX_LIKED_IN_PROMPT", 5),
             patch.object(cli.AppConfig, "from_env", return_value=fake_cfg),
             patch.object(cli, "get_access_token", return_value="tok"),
             patch.object(cli.SpotifyClient, "get_all_liked_tracks", return_value=liked),
@@ -441,7 +432,7 @@ class CliTest(unittest.TestCase):
             code = cli.main(
                 [
                     "--count", "1", "--dry-run", "--vibe", "running",
-                    "--max-liked-in-prompt", "5", "--no-refine-sample",
+                    "--no-refine-sample",
                 ]
             )
 
@@ -799,29 +790,6 @@ class CliTest(unittest.TestCase):
         run_dir = next(p for p in self.artifacts_dir.iterdir() if p.is_dir())
         metadata = json.loads((run_dir / "metadata.json").read_text())
         self.assertEqual(metadata["vibe"], "gym workout")
-
-    def test_allow_repeats_skips_history_exclusions(self):
-        rec = Track(id="r1", uri="spotify:track:r1", name="New Song", artists=("New Art",))
-        store = TasteStore(self.db_path)
-        run_id = store.record_run(
-            provider="gemini",
-            model="gemini-3.5-flash",
-            seed=None,
-            temperature=0.9,
-            theme=None,
-            dry_run=False,
-            playlist_id="pl0",
-        )
-        store.record_generated_tracks(run_id, [rec])
-
-        code, mock_gen, _, _, _, _ = self._invoke_cli(
-            ["--count", "1", "--allow-repeats"]
-        )
-
-        self.assertEqual(code, 0)
-        kwargs = mock_gen.call_args.kwargs
-        self.assertEqual(kwargs["excluded_track_ids"], set())
-        self.assertEqual(kwargs["excluded_dedup_keys"], set())
 
     def test_dry_run_does_not_poison_future_exclusions(self):
         code, _, _, _, _, _ = self._invoke_cli(["--count", "1", "--dry-run"])

@@ -26,6 +26,9 @@ from .store import TasteStore
 REFINE_CURATED_RATIO = 0.6
 LIKED_SONGS_CACHE_TTL_SECONDS = 2 * 24 * 60 * 60
 LLM_TEMPERATURE = 0.9
+MAX_LIKED_IN_PROMPT = 250
+HALF_LIFE_DAYS = 365.0
+MAX_PER_ARTIST = 0
 
 
 def _refine_cache_key(
@@ -94,7 +97,7 @@ def _refined_prompt_sample(
     model: str,
     args,
 ) -> tuple[list[Track], list[str]] | None:
-    pool_limit = max(1, int(args.max_liked_in_prompt * REFINE_CURATED_RATIO))
+    pool_limit = max(1, int(MAX_LIKED_IN_PROMPT * REFINE_CURATED_RATIO))
     artist_limit = ARTIST_SAMPLE_SIZE
     cache_key = _refine_cache_key(
         liked_tracks,
@@ -170,7 +173,7 @@ def _refined_prompt_sample(
             rng=random.Random(args.seed) if args.seed is not None else None,
         )
     curated_ids = {track.id for track in curated}
-    fill_count = args.max_liked_in_prompt - len(curated)
+    fill_count = MAX_LIKED_IN_PROMPT - len(curated)
     fill: list[Track] = []
     if fill_count > 0:
         remaining = [track for track in liked_tracks if track.id not in curated_ids]
@@ -178,8 +181,8 @@ def _refined_prompt_sample(
             remaining,
             fill_count,
             rng=random.Random(args.seed) if args.seed is not None else None,
-            half_life_days=args.half_life_days,
-            max_per_artist=args.max_per_artist,
+            half_life_days=HALF_LIFE_DAYS,
+            max_per_artist=MAX_PER_ARTIST,
         )
     return curated + fill, artist_names
 
@@ -248,24 +251,6 @@ def build_parser() -> argparse.ArgumentParser:
         "--dry-run",
         action="store_true",
         help="Print the matched songs without creating a Spotify playlist.",
-    )
-    parser.add_argument(
-        "--max-liked-in-prompt",
-        type=int,
-        default=250,
-        help="Max liked songs included in the LLM prompt sample (default: 250; dedup always checks all).",
-    )
-    parser.add_argument(
-        "--half-life-days",
-        type=float,
-        default=365.0,
-        help="Recency half-life in days for sampling liked songs (default: 365; 0 = uniform).",
-    )
-    parser.add_argument(
-        "--max-per-artist",
-        type=int,
-        default=0,
-        help="Max songs per primary artist in the prompt sample (default: 0 = auto).",
     )
     parser.add_argument(
         "--seed",
@@ -347,11 +332,6 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
-        "--allow-repeats",
-        action="store_true",
-        help="Allow tracks from previously generated playlists to be recommended again.",
-    )
-    parser.add_argument(
         "--no-browser",
         action="store_true",
         help="Do not automatically open the browser during Spotify authorization.",
@@ -421,9 +401,6 @@ def _run_metadata(
         "vibe": args.vibe,
         "avoid": args.avoid,
         "count": args.count,
-        "max_liked_in_prompt": args.max_liked_in_prompt,
-        "half_life_days": args.half_life_days,
-        "max_per_artist": args.max_per_artist,
         "new_artist_ratio": args.new_artist_ratio,
         "exclude_live": args.exclude_live,
         "min_year": args.min_year,
@@ -435,12 +412,10 @@ def _run_metadata(
         "update_playlist": args.update,
         "refine_sample": (
             not args.no_refine_sample
-            and args.max_liked_in_prompt > 0
-            and liked_count > args.max_liked_in_prompt
+            and liked_count > MAX_LIKED_IN_PROMPT
             and bool(args.vibe or args.prefer_genre or args.exclude_genre)
         ),
         "dry_run": args.dry_run,
-        "allow_repeats": args.allow_repeats,
         "liked_count": liked_count,
         "planned_playlist_name": planned_playlist_name,
         "planned_playlist_description": planned_playlist_description,
@@ -470,20 +445,6 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.count < 1:
         print("Error: --count must be at least 1.", file=sys.stderr)
-        return 1
-
-    if args.half_life_days < 0:
-        print(
-            "Error: --half-life-days must be at least 0 (0 disables recency weighting).",
-            file=sys.stderr,
-        )
-        return 1
-
-    if args.max_per_artist < 0:
-        print(
-            "Error: --max-per-artist must be at least 0 (0 means auto).",
-            file=sys.stderr,
-        )
         return 1
 
     if not 0 <= args.new_artist_ratio <= 1:
@@ -561,12 +522,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(f"No playlist named '{rolling['name']}' found; will create it.")
 
         try:
-            if args.allow_repeats:
-                excluded_track_ids: set[str] = set()
-                excluded_dedup_keys: set[tuple[str, str]] = set()
-            else:
-                excluded_track_ids = store.excluded_track_ids()
-                excluded_dedup_keys = store.excluded_dedup_keys()
+            excluded_track_ids = store.excluded_track_ids()
+            excluded_dedup_keys = store.excluded_dedup_keys()
         except (OSError, sqlite3.Error) as exc:
             print(
                 f"Error: could not read history database at {config.db_path}: {exc}",
@@ -623,8 +580,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         artist_sample_override: list[str] | None = None
         refine_enabled = (
             not args.no_refine_sample
-            and args.max_liked_in_prompt > 0
-            and len(liked_tracks) > args.max_liked_in_prompt
+            and len(liked_tracks) > MAX_LIKED_IN_PROMPT
             and bool(args.vibe or args.prefer_genre or args.exclude_genre)
         )
         if refine_enabled:
@@ -669,7 +625,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             api_key=api_key,
             model=model,
             target_count=args.count,
-            max_liked_in_prompt=args.max_liked_in_prompt,
+            max_liked_in_prompt=MAX_LIKED_IN_PROMPT,
             on_status=print,
             seed=args.seed,
             temperature=LLM_TEMPERATURE,
@@ -677,8 +633,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             avoid_artists=args.avoid,
             excluded_track_ids=excluded_track_ids,
             excluded_dedup_keys=excluded_dedup_keys,
-            half_life_days=args.half_life_days,
-            max_per_artist=args.max_per_artist,
+            half_life_days=HALF_LIFE_DAYS,
+            max_per_artist=MAX_PER_ARTIST,
             on_round=record_round if recorder is not None else None,
             new_artist_ratio=args.new_artist_ratio,
             exclude_live=args.exclude_live,

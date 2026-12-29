@@ -109,6 +109,7 @@ class OfflineDryRunScriptTest(unittest.TestCase):
             return [rec], {}, "Offline Mix", "Offline description"
 
         with (
+            patch.object(cli, "MAX_LIKED_IN_PROMPT", 3),
             patch.object(cli.AppConfig, "from_env", return_value=self._fake_config()),
             patch.object(cli, "get_access_token", return_value="tok"),
             patch.object(
@@ -123,7 +124,6 @@ class OfflineDryRunScriptTest(unittest.TestCase):
             code = self.script.main(
                 [
                     "--count", "1", "--vibe", "running",
-                    "--max-liked-in-prompt", "3",
                 ]
             )
 
