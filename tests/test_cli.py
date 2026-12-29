@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import random
 import sqlite3
 import tempfile
@@ -20,6 +21,11 @@ class CliTest(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.db_path = Path(self._tmp.name) / "app.db"
         self.artifacts_dir = Path(self._tmp.name) / "artifacts"
+        env_patch = patch.dict(
+            os.environ, {"SPOTIFY_ARTIFACTS_DIR": str(self.artifacts_dir)}
+        )
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
 
     def _fake_config(self, db_path: Path | None = None) -> AppConfig:
         return AppConfig(
@@ -78,10 +84,13 @@ class CliTest(unittest.TestCase):
             patch.object(
                 cli.SpotifyClient, "build_playlist", return_value=created
             ) as mock_build,
+            patch.dict(
+                os.environ, {"SPOTIFY_ARTIFACTS_DIR": str(self.artifacts_dir)}
+            ),
             patch("sys.stdout", new=io.StringIO()) as stdout,
             patch("sys.stderr", new=io.StringIO()) as stderr,
         ):
-            code = cli.main(["--artifacts-dir", str(self.artifacts_dir), *argv])
+            code = cli.main([*argv])
         return code, mock_gen, mock_build, stdout.getvalue(), stderr.getvalue(), mock_token
 
     def test_invalid_count_returns_error(self):
@@ -102,7 +111,6 @@ class CliTest(unittest.TestCase):
         rec = Track(id="r1", uri="spotify:track:r1", name="New Song", artists=("New Art",))
         args = [
             "--count", "1", "--dry-run",
-            "--artifacts-dir", str(self.artifacts_dir),
         ]
         with (
             patch.object(cli.AppConfig, "from_env", return_value=fake_cfg),
@@ -127,7 +135,6 @@ class CliTest(unittest.TestCase):
         rec = Track(id="r1", uri="spotify:track:r1", name="New Song", artists=("New Art",))
         args = [
             "--count", "1", "--dry-run",
-            "--artifacts-dir", str(self.artifacts_dir),
         ]
         with (
             patch.object(cli.AppConfig, "from_env", return_value=fake_cfg),
@@ -158,7 +165,6 @@ class CliTest(unittest.TestCase):
         rec = Track(id="r1", uri="spotify:track:r1", name="New Song", artists=("New Art",))
         args = [
             "--count", "1", "--dry-run",
-            "--artifacts-dir", str(self.artifacts_dir),
         ]
         with (
             patch.object(cli.AppConfig, "from_env", return_value=fake_cfg),
@@ -200,10 +206,23 @@ class CliTest(unittest.TestCase):
         self.assertEqual(mock_gen.call_args.args[0], liked)
         self.assertIn("stale", stderr.getvalue().lower())
 
+    def test_removed_override_and_artifact_flags_are_rejected(self):
+        parser = cli.build_parser()
+        for argv in (
+            ["--name", "X"],
+            ["--description", "X"],
+            ["--artifacts-dir", "/tmp/x"],
+            ["--no-artifacts"],
+        ):
+            with patch("sys.stderr", new=io.StringIO()):
+                with self.assertRaises(SystemExit) as ctx:
+                    parser.parse_args(argv)
+            self.assertEqual(ctx.exception.code, 2)
+
     def test_sampling_flags_reach_generation(self):
         code, mock_gen, _, _, _, _ = self._invoke_cli(
             [
-                "--count", "1", "--name", "My Finds",
+                "--count", "1", 
                 "--half-life-days", "30", "--max-per-artist", "2",
             ]
         )
@@ -245,7 +264,7 @@ class CliTest(unittest.TestCase):
     def test_quick_win_flags_reach_generation(self):
         code, mock_gen, _, _, _, _ = self._invoke_cli(
             [
-                "--count", "1", "--name", "My Finds",
+                "--count", "1", 
                 "--new-artist-ratio", "0.7", "--exclude-live", "--clean",
                 "--min-year", "1990", "--max-year", "2020",
                 "--max-track-minutes", "6",
@@ -262,7 +281,7 @@ class CliTest(unittest.TestCase):
 
     def test_bpm_flags_reach_generation(self):
         code, mock_gen, _, _, _, _ = self._invoke_cli(
-            ["--count", "1", "--name", "My Finds", "--bpm-min", "90", "--bpm-max", "120"]
+            ["--count", "1", "--bpm-min", "90", "--bpm-max", "120"]
         )
         self.assertEqual(code, 0)
         kwargs = mock_gen.call_args.kwargs
@@ -284,7 +303,7 @@ class CliTest(unittest.TestCase):
     def test_exclude_genre_flags_reach_generation(self):
         code, mock_gen, _, _, _, _ = self._invoke_cli(
             [
-                "--count", "1", "--name", "My Finds",
+                "--count", "1", 
                 "--exclude-genre", "rap", "--exclude-genre", "hip-hop",
             ]
         )
@@ -294,7 +313,7 @@ class CliTest(unittest.TestCase):
     def test_prefer_genre_flags_reach_generation(self):
         code, mock_gen, _, _, _, _ = self._invoke_cli(
             [
-                "--count", "1", "--name", "My Finds",
+                "--count", "1", 
                 "--prefer-genre", "rock", "--prefer-genre", "metal",
                 "--prefer-genre", "soul",
             ]
@@ -318,7 +337,6 @@ class CliTest(unittest.TestCase):
         args = [
             "--count", "1", "--dry-run", "--vibe", "running",
             "--max-liked-in-prompt", "5", "--seed", "42",
-            "--artifacts-dir", str(self.artifacts_dir),
         ]
         fake_cfg = self._fake_config()
         with (
@@ -396,7 +414,6 @@ class CliTest(unittest.TestCase):
                 [
                     "--count", "1", "--dry-run", "--vibe", "running",
                     "--max-liked-in-prompt", "5",
-                    "--artifacts-dir", str(self.artifacts_dir),
                 ]
             )
 
@@ -432,7 +449,6 @@ class CliTest(unittest.TestCase):
                 [
                     "--count", "1", "--dry-run", "--vibe", "running",
                     "--max-liked-in-prompt", "5", "--no-refine-sample",
-                    "--artifacts-dir", str(self.artifacts_dir),
                 ]
             )
 
@@ -450,16 +466,6 @@ class CliTest(unittest.TestCase):
             mock_build.call_args.kwargs["description"], "Warm soul and sharp boom-bap."
         )
 
-    def test_explicit_description_overrides_ai(self):
-        code, _, mock_build, _, _, _ = self._invoke_cli(
-            ["--count", "1", "--description", "My own description."],
-            generated_description="Ignored AI description.",
-        )
-        self.assertEqual(code, 0)
-        self.assertEqual(
-            mock_build.call_args.kwargs["description"], "My own description."
-        )
-
     def test_dry_run_shows_and_records_description(self):
         code, _, _, stdout, _, _ = self._invoke_cli(
             ["--count", "1", "--dry-run"], generated_description="Sunny afternoon soul."
@@ -469,12 +475,6 @@ class CliTest(unittest.TestCase):
         run_dir = next(p for p in self.artifacts_dir.iterdir() if p.is_dir())
         metadata = json.loads((run_dir / "metadata.json").read_text())
         self.assertEqual(metadata["planned_playlist_description"], "Sunny afternoon soul.")
-
-    def test_update_and_name_conflict_returns_error(self):
-        with patch("sys.stderr", new=io.StringIO()) as stderr:
-            code = cli.main(["--update", "Running Mix", "--name", "Other"])
-        self.assertEqual(code, 1)
-        self.assertIn("--update", stderr.getvalue())
 
     def test_tracks_are_shuffled_before_playlist_creation(self):
         fake_cfg = self._fake_config()
@@ -510,8 +510,7 @@ class CliTest(unittest.TestCase):
         ):
             code = cli.main(
                 [
-                    "--count", "5", "--seed", "42", "--name", "Shuffled",
-                    "--artifacts-dir", str(self.artifacts_dir),
+                    "--count", "5", "--seed", "42", 
                 ]
             )
 
@@ -677,8 +676,7 @@ class CliTest(unittest.TestCase):
         ):
             code = cli.main(
                 [
-                    "--count", "1", "--name", "My Finds",
-                    "--artifacts-dir", str(self.artifacts_dir),
+                    "--count", "1", 
                 ]
             )
 
@@ -712,7 +710,6 @@ class CliTest(unittest.TestCase):
             code = cli.main(
                 [
                     "--count", "1", "--dry-run",
-                    "--artifacts-dir", str(self.artifacts_dir),
                 ]
             )
 
@@ -742,8 +739,7 @@ class CliTest(unittest.TestCase):
         ):
             code = cli.main(
                 [
-                    "--count", "1", "--name", "My Finds",
-                    "--artifacts-dir", str(self.artifacts_dir),
+                    "--count", "1", 
                 ]
             )
 
@@ -774,14 +770,6 @@ class CliTest(unittest.TestCase):
         metadata = json.loads((run_dir / "metadata.json").read_text())
         self.assertEqual(metadata["planned_playlist_name"], expected)
 
-    def test_explicit_playlist_name_overrides_generated_name(self):
-        code, _, mock_build, _, _, _ = self._invoke_cli(
-            ["--count", "1", "--name", "My Finds"], generated_name="Ignored Name"
-        )
-
-        self.assertEqual(code, 0)
-        self.assertEqual(mock_build.call_args.kwargs["name"], "My Finds")
-
     def test_playlist_name_falls_back_when_model_returns_none(self):
         code, _, mock_build, _, _, _ = self._invoke_cli(
             ["--count", "1"], generated_name=None
@@ -811,7 +799,7 @@ class CliTest(unittest.TestCase):
 
         code, mock_gen, _, _, _, _ = self._invoke_cli(
             [
-                "--count", "1", "--name", "My Finds",
+                "--count", "1", 
                 "--seed", "7", "--temperature", "0.5",
                 "--vibe", "running", "--avoid", "Bad Artist",
             ]
@@ -831,7 +819,7 @@ class CliTest(unittest.TestCase):
 
     def test_theme_alias_sets_vibe(self):
         code, mock_gen, _, _, _, _ = self._invoke_cli(
-            ["--count", "1", "--name", "My Finds", "--theme", "road trip"]
+            ["--count", "1", "--theme", "road trip"]
         )
         self.assertEqual(code, 0)
         self.assertEqual(mock_gen.call_args.kwargs["vibe"], "road trip")
@@ -860,7 +848,7 @@ class CliTest(unittest.TestCase):
         store.record_generated_tracks(run_id, [rec])
 
         code, mock_gen, _, _, _, _ = self._invoke_cli(
-            ["--count", "1", "--name", "My Finds", "--allow-repeats"]
+            ["--count", "1", "--allow-repeats"]
         )
 
         self.assertEqual(code, 0)
@@ -872,7 +860,7 @@ class CliTest(unittest.TestCase):
         code, _, _, _, _, _ = self._invoke_cli(["--count", "1", "--dry-run"])
         self.assertEqual(code, 0)
 
-        code, mock_gen, _, _, _, _ = self._invoke_cli(["--count", "1", "--name", "My Finds"])
+        code, mock_gen, _, _, _, _ = self._invoke_cli(["--count", "1"])
         self.assertEqual(code, 0)
         kwargs = mock_gen.call_args.kwargs
         self.assertEqual(kwargs["excluded_track_ids"], set())
@@ -901,7 +889,7 @@ class CliTest(unittest.TestCase):
         with patch.object(
             TasteStore, "excluded_track_ids", side_effect=sqlite3.OperationalError("locked")
         ):
-            code, _, _, _, stderr, _ = self._invoke_cli(["--count", "1", "--name", "My Finds"])
+            code, _, _, _, stderr, _ = self._invoke_cli(["--count", "1"])
         self.assertEqual(code, 1)
         self.assertIn("Error:", stderr)
 
@@ -920,7 +908,7 @@ class CliTest(unittest.TestCase):
             side_effect=sqlite3.OperationalError("disk full"),
         ):
             code, _, _, stdout, stderr, _ = self._invoke_cli(
-                ["--count", "1", "--name", "My Finds"]
+                ["--count", "1"]
             )
         self.assertEqual(code, 1)
         self.assertIn("Created playlist: My Finds", stdout)
@@ -967,7 +955,7 @@ class CliTest(unittest.TestCase):
         self.assertEqual(metadata["provider"], "gemini")
 
     def test_created_run_metadata_includes_playlist(self):
-        code, _, _, _, _, _ = self._invoke_cli(["--count", "1", "--name", "My Finds"])
+        code, _, _, _, _, _ = self._invoke_cli(["--count", "1"])
         self.assertEqual(code, 0)
 
         run_dir = next(p for p in self.artifacts_dir.iterdir() if p.is_dir())
@@ -977,15 +965,10 @@ class CliTest(unittest.TestCase):
         self.assertEqual(metadata["playlist_name"], "My Finds")
         self.assertEqual(metadata["playlist_url"], "https://open.spotify.com/playlist/pl1")
 
-    def test_no_artifacts_creates_no_directory(self):
-        code, _, _, _, _, _ = self._invoke_cli(["--count", "1", "--dry-run", "--no-artifacts"])
-        self.assertEqual(code, 0)
-        self.assertFalse(self.artifacts_dir.exists())
-
     def test_mid_run_artifact_write_failure_warns_and_continues(self):
         with patch.object(cli.RunRecorder, "record_round", side_effect=OSError("disk full")):
             code, _, _, stdout, stderr, _ = self._invoke_cli(
-                ["--count", "1", "--name", "My Finds"]
+                ["--count", "1"]
             )
         self.assertEqual(code, 0)
         self.assertIn("https://open.spotify.com/playlist/pl1", stdout)
@@ -996,7 +979,10 @@ class CliTest(unittest.TestCase):
         blocker.write_text("not a directory", encoding="utf-8")
         self.artifacts_dir = blocker / "runs"
 
-        code, _, _, _, stderr, mock_token = self._invoke_cli(["--count", "1"])
+        with patch.dict(
+            os.environ, {"SPOTIFY_ARTIFACTS_DIR": str(self.artifacts_dir)}
+        ):
+            code, _, _, _, stderr, mock_token = self._invoke_cli(["--count", "1"])
 
         self.assertEqual(code, 1)
         self.assertIn("Error:", stderr)

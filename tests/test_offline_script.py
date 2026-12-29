@@ -1,5 +1,6 @@
 import importlib.util
 import io
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -27,6 +28,11 @@ class OfflineDryRunScriptTest(unittest.TestCase):
         self.tmp_path = Path(self._tmp.name)
         self.db_path = self.tmp_path / "app.db"
         self.artifacts_dir = self.tmp_path / "artifacts"
+        env_patch = patch.dict(
+            os.environ, {"SPOTIFY_ARTIFACTS_DIR": str(self.artifacts_dir)}
+        )
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
         self.store = TasteStore(self.db_path)
         self.liked = [
             Track(id="l1", uri="spotify:track:l1", name="Liked", artists=("Art",))
@@ -69,7 +75,7 @@ class OfflineDryRunScriptTest(unittest.TestCase):
             patch("sys.stderr", new=io.StringIO()) as stderr,
         ):
             code = self.script.main(
-                ["--count", "1", "--artifacts-dir", str(self.artifacts_dir)]
+                ["--count", "1"]
             )
 
         self.assertEqual(code, 0, stderr.getvalue())
@@ -118,7 +124,6 @@ class OfflineDryRunScriptTest(unittest.TestCase):
                 [
                     "--count", "1", "--vibe", "running",
                     "--max-liked-in-prompt", "3",
-                    "--artifacts-dir", str(self.artifacts_dir),
                 ]
             )
 
@@ -172,7 +177,7 @@ class OfflineDryRunScriptTest(unittest.TestCase):
             patch("sys.stderr", new=io.StringIO()),
         ):
             code = self.script.main(
-                ["--count", "1", "--artifacts-dir", str(self.artifacts_dir)]
+                ["--count", "1"]
             )
 
         self.assertEqual(code, 0)

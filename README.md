@@ -50,14 +50,14 @@ Common flags:
 - `--bpm-min` / `--bpm-max` — prompt-guided tempo range (estimated, not a hard filter)
 - `--update NAME_OR_URL` — rolling playlist: append new tracks to the existing playlist, or create it with that exact name if missing
 - `--import-playlist URL_OR_ID` — import an existing playlist's tracks into history and exit (so they're excluded in future runs)
-- `--name`, `--description`, `--public`, `--avoid ARTIST`, `--seed`, `--temperature`, `--provider`, `--model`
+- `--public`, `--avoid ARTIST`, `--seed`, `--temperature`, `--provider`, `--model`
 - `--max-liked-in-prompt`, `--half-life-days`, `--max-per-artist`, `--allow-repeats`
-- `--no-artifacts`, `--artifacts-dir`, `--no-refine-sample`, `--no-browser`, `--logout`
+- `--no-refine-sample`, `--no-browser`, `--logout`
 
 ## How it works
 
 - Spotify OAuth uses PKCE; the token is cached at `~/.config/spotify-taste-playlist/token.json`.
-- One LLM request returns recommendations plus a playlist name and one-sentence description. Known-artist and new-artist picks are requested in separate arrays, with at most one song per primary artist. The date is appended to the name; `--name` / `--description` override.
+- One LLM request returns recommendations plus a playlist name and one-sentence description. Known-artist and new-artist picks are requested in separate arrays, with at most one song per primary artist. The date is appended to the playlist name.
 - Final selected tracks are shuffled before printing/creating/appending to the playlist (`--seed` makes the order reproducible).
 - Suggestions are resolved on Spotify, preferring album versions over live recordings, and deduplicated against Liked Songs and previously generated playlists (remaster/edition suffixes ignored).
 - Song sampling is recency-weighted; the prompt shows a random sample of 25 liked artists with song counts, and the sampled Liked Songs grouped by artist.

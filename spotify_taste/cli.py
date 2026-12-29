@@ -235,16 +235,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="Override the LLM model name (e.g. gemini-3.5-flash, gpt-6.2-sol, deepseek-v4.1-flash).",
     )
     parser.add_argument(
-        "--name",
-        default=None,
-        help="Exact playlist name (default: AI-generated name with today's date appended).",
-    )
-    parser.add_argument(
-        "--description",
-        default=None,
-        help="Optional playlist description.",
-    )
-    parser.add_argument(
         "--update",
         default=None,
         metavar="NAME_OR_URL",
@@ -390,19 +380,6 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
-        "--no-artifacts",
-        action="store_true",
-        help="Do not write per-run prompt/suggestion artifacts.",
-    )
-    parser.add_argument(
-        "--artifacts-dir",
-        default=None,
-        help=(
-            "Directory for per-run artifacts (default: env SPOTIFY_ARTIFACTS_DIR "
-            "or ~/.config/spotify-taste-playlist/runs)."
-        ),
-    )
-    parser.add_argument(
         "--allow-repeats",
         action="store_true",
         help="Allow tracks from previously generated playlists to be recommended again.",
@@ -531,10 +508,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("Error: --count must be at least 1.", file=sys.stderr)
         return 1
 
-    if args.update and args.name:
-        print("Error: use either --update or --name, not both.", file=sys.stderr)
-        return 1
-
     if not 0 <= args.temperature <= 2:
         print("Error: --temperature must be between 0 and 2.", file=sys.stderr)
         return 1
@@ -583,23 +556,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("Error: --bpm-min cannot be greater than --bpm-max.", file=sys.stderr)
         return 1
 
-    recorder: RunRecorder | None = None
-    if not args.no_artifacts:
-        artifacts_base = Path(
-            args.artifacts_dir
-            or os.environ.get(
-                "SPOTIFY_ARTIFACTS_DIR",
-                str(Path.home() / ".config" / "spotify-taste-playlist" / "runs"),
-            )
-        ).expanduser()
-        try:
-            recorder = RunRecorder(create_run_dir(artifacts_base))
-        except OSError as exc:
-            print(
-                f"Error: could not create artifacts directory under {artifacts_base}: {exc}",
-                file=sys.stderr,
-            )
-            return 1
+    artifacts_base = Path(
+        os.environ.get(
+            "SPOTIFY_ARTIFACTS_DIR",
+            str(Path.home() / ".config" / "spotify-taste-playlist" / "runs"),
+        )
+    ).expanduser()
+    try:
+        recorder: RunRecorder | None = RunRecorder(create_run_dir(artifacts_base))
+    except OSError as exc:
+        print(
+            f"Error: could not create artifacts directory under {artifacts_base}: {exc}",
+            file=sys.stderr,
+        )
+        return 1
 
     try:
         config = AppConfig.from_env()
@@ -843,15 +813,12 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         if rolling is not None:
             playlist_name = rolling["name"]
-        elif args.name:
-            playlist_name = args.name
         elif suggested_name:
             playlist_name = f"{suggested_name} ({date.today().isoformat()})"
         else:
             playlist_name = f"Taste Discovery ({date.today().isoformat()})"
         playlist_desc = (
-            args.description
-            or suggested_description
+            suggested_description
             or f"Generated from {len(liked_tracks)} liked songs using {provider} ({model})."
         )
 
