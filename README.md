@@ -49,7 +49,7 @@ Common flags:
 - `--prefer-genre GENRE` — ask the model to favor a genre/subgenre, e.g. `rock`, `metal`, `soul` (repeatable; prompt-only)
 - `--bpm-min` / `--bpm-max` — prompt-guided tempo range (estimated, not a hard filter)
 - `--update NAME_OR_URL` — rolling playlist: append new tracks to the existing playlist, or create it with that exact name if missing
-- `--public`, `--avoid ARTIST`, `--seed`, `--temperature`, `--provider`, `--model`
+- `--avoid ARTIST`, `--seed`, `--temperature`, `--provider`, `--model`
 - `--max-liked-in-prompt`, `--half-life-days`, `--max-per-artist`, `--allow-repeats`
 - `--no-refine-sample`, `--no-browser`, `--logout`
 

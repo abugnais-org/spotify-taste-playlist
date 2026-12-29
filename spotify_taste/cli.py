@@ -244,11 +244,6 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
-        "--public",
-        action="store_true",
-        help="Create a public playlist instead of a private one.",
-    )
-    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="Print the matched songs without creating a Spotify playlist.",
@@ -848,7 +843,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                     name=playlist_name,
                     tracks=tracks,
                     description=playlist_desc,
-                    public=args.public,
                 )
             except PlaylistAddError as exc:
                 add_error = exc

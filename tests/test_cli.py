@@ -214,6 +214,7 @@ class CliTest(unittest.TestCase):
             ["--artifacts-dir", "/tmp/x"],
             ["--no-artifacts"],
             ["--import-playlist", "abc"],
+            ["--public"],
         ):
             with patch("sys.stderr", new=io.StringIO()):
                 with self.assertRaises(SystemExit) as ctx:
