@@ -135,7 +135,8 @@ Important debugging notes:
   with normal sampling; results are cached in `sample_cache`. `--no-refine-sample`
   disables it.
 - Selection enforces both known and new artist quotas (half-up split) and artist
-  cap of 1 per primary artist; `--new-artist-ratio` is validated in `[0, 1]`.
+  cap of 1 per primary artist; `--new-artist-ratio` is validated in `[0, 1]`, and
+  `--count` is limited to 1–100.
 - Fixes like test coverage, cache migrations, and provider parity should preserve
   stdlib-only runtime and existing cache compatibility.
 

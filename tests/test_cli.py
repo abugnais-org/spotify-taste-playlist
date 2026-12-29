@@ -99,6 +99,13 @@ class CliTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("--count", stderr.getvalue())
 
+    def test_count_above_max_returns_error(self):
+        with patch("sys.stderr", new=io.StringIO()) as stderr:
+            code = cli.main(["--count", "101"])
+        self.assertEqual(code, 1)
+        self.assertIn("--count", stderr.getvalue())
+        self.assertIn("100", stderr.getvalue())
+
     def test_liked_songs_are_cached_across_runs(self):
         fake_cfg = self._fake_config()
         liked = [Track(id="l1", uri="spotify:track:l1", name="Liked", artists=("Art",))]

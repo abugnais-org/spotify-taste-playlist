@@ -29,6 +29,7 @@ LLM_TEMPERATURE = 0.9
 MAX_LIKED_IN_PROMPT = 250
 HALF_LIFE_DAYS = 365.0
 MAX_PER_ARTIST = 0
+MAX_PLAYLIST_COUNT = 100
 
 
 def _refine_cache_key(
@@ -222,7 +223,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--count",
         type=int,
         default=20,
-        help="Number of recommended songs to put in the playlist (default: 20).",
+        help="Number of recommended songs to put in the playlist (default: 20; max: 100).",
     )
     parser.add_argument(
         "--provider",
@@ -443,8 +444,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             print("No cached Spotify token found.")
         return 0
 
-    if args.count < 1:
-        print("Error: --count must be at least 1.", file=sys.stderr)
+    if not 1 <= args.count <= MAX_PLAYLIST_COUNT:
+        print(
+            f"Error: --count must be between 1 and {MAX_PLAYLIST_COUNT}.",
+            file=sys.stderr,
+        )
         return 1
 
     if not 0 <= args.new_artist_ratio <= 1:

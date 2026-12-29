@@ -42,7 +42,7 @@ It prints the refined Liked Songs list (when sample refinement runs), a per-roun
 Common flags:
 
 - `--vibe TEXT` — activity/mood/setting (e.g. running, chilling, gym workout, dinner, road trip); `--theme` is an alias
-- `--count N` — tracks per run (default 20)
+- `--count N` — tracks per run (default 20, max 100)
 - `--new-artist-ratio 0.5` — share of tracks from artists **not** in your Liked Songs (default 0.5)
 - `--exclude-live`, `--min-year`, `--max-year` — track filters
 - `--exclude-genre GENRE` — ask the model to avoid a genre/subgenre, e.g. `rap` or `hip-hop` (repeatable; prompt-only)
