@@ -28,10 +28,10 @@ Optional env overrides: `SPOTIFY_REDIRECT_URI`, `SPOTIFY_DB_PATH`, `SPOTIFY_ARTI
 python3 -m spotify_taste.cli --dry-run          # preview name, description, tracks
 python3 -m spotify_taste.cli                    # create a playlist
 python3 -m spotify_taste.cli --vibe "running"   # steer picks toward a vibe/activity
-python3 -m spotify_taste.cli --update "Running Mix" --vibe running   # append to a rolling playlist
+python3 -m spotify_taste.cli --append-to-playlist "Running Mix" --vibe running   # append to a rolling playlist
 ```
 
-Offline prompt/LLM testing (no Spotify API calls, uses cached Liked Songs; normal flags work except `--update`, `--logout`):
+Offline prompt/LLM testing (no Spotify API calls, uses cached Liked Songs; normal flags work except `--append-to-playlist`, `--logout`):
 
 ```bash
 python3 scripts/offline_dry_run.py --vibe "sunday afternoon" --prefer-genre soul --prefer-genre jazz
@@ -48,7 +48,7 @@ Common flags:
 - `--exclude-genre GENRE` — ask the model to avoid a genre/subgenre, e.g. `rap` or `hip-hop` (repeatable; prompt-only)
 - `--prefer-genre GENRE` — ask the model to favor a genre/subgenre, e.g. `rock`, `metal`, `soul` (repeatable; prompt-only)
 - `--bpm-min` / `--bpm-max` — prompt-guided tempo range (estimated, not a hard filter)
-- `--update NAME_OR_URL` — rolling playlist: append new tracks to the existing playlist, or create it with that exact name if missing
+- `--append-to-playlist NAME_OR_URL` — rolling playlist: append new tracks to the existing playlist, or create it with that exact name if missing
 - `--avoid ARTIST`, `--seed`, `--provider`, `--model`
 - `--no-refine-sample`, `--no-browser`, `--logout`
 
@@ -63,10 +63,10 @@ Common flags:
 - Your Liked Songs, run history, and search cache live in SQLite at `~/.config/spotify-taste-playlist/app.db`. Dry runs never exclude tracks.
 - Liked Songs are cached for 2 days to avoid refetching them from Spotify on every run; if refreshing fails (e.g. rate limit), the CLI warns and falls back to the stale cached list.
 - Run artifacts (exact prompts, suggestions, metadata) are saved privately under `~/.config/spotify-taste-playlist/runs/` (dirs `0700`, files `0600`).
-- `--update` requires the `playlist-read-private` scope; if your cached token predates it, run `--logout` once to re-authorize.
+- `--append-to-playlist` requires the `playlist-read-private` scope; if your cached token predates it, run `--logout` once to re-authorize.
 - Built for Spotify's 2026 Web API rules (no deprecated `/recommendations`, `/audio-features`, `/related-artists`, or `/artists/{id}/top-tracks` endpoints).
 
-To schedule weekly runs, point launchd/cron at `python3 -m spotify_taste.cli --update "Running Mix" --vibe running`.
+To schedule weekly runs, point launchd/cron at `python3 -m spotify_taste.cli --append-to-playlist "Running Mix" --vibe running`.
 
 ## Run tests
 

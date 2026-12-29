@@ -217,6 +217,7 @@ class CliTest(unittest.TestCase):
             ["--half-life-days", "30"],
             ["--max-per-artist", "2"],
             ["--allow-repeats"],
+            ["--update", "Mix"],
         ):
             with patch("sys.stderr", new=io.StringIO()):
                 with self.assertRaises(SystemExit) as ctx:
@@ -527,7 +528,7 @@ class CliTest(unittest.TestCase):
             patch.object(cli.SpotifyClient, "add_tracks_to_playlist") as mock_add,
         ):
             code, mock_gen, mock_build, stdout, _, _ = self._invoke_cli(
-                ["--count", "1", "--update", "Running Mix"]
+                ["--count", "1", "--append-to-playlist", "Running Mix"]
             )
 
         self.assertEqual(code, 0)
@@ -552,7 +553,7 @@ class CliTest(unittest.TestCase):
     def test_update_missing_playlist_creates_with_exact_name(self):
         with patch.object(cli.SpotifyClient, "find_playlist_by_name", return_value=None):
             code, _, mock_build, _, _, _ = self._invoke_cli(
-                ["--count", "1", "--update", "Roadtrip"],
+                ["--count", "1", "--append-to-playlist", "Roadtrip"],
                 generated_name="Ignored AI Name",
                 generated_description="Open road sounds.",
             )
@@ -578,7 +579,7 @@ class CliTest(unittest.TestCase):
             patch.object(cli.SpotifyClient, "add_tracks_to_playlist") as mock_add,
         ):
             code, mock_gen, mock_build, stdout, _, _ = self._invoke_cli(
-                ["--count", "1", "--dry-run", "--update", "Running Mix"]
+                ["--count", "1", "--dry-run", "--append-to-playlist", "Running Mix"]
             )
 
         self.assertEqual(code, 0)
@@ -597,7 +598,7 @@ class CliTest(unittest.TestCase):
             patch.object(cli.SpotifyClient, "add_tracks_to_playlist") as mock_add,
         ):
             code, _, _, _, _, _ = self._invoke_cli(
-                ["--count", "1", "--update", f"https://open.spotify.com/playlist/{playlist_id}"]
+                ["--count", "1", "--append-to-playlist", f"https://open.spotify.com/playlist/{playlist_id}"]
             )
 
         self.assertEqual(code, 0)

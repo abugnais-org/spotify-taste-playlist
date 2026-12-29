@@ -194,7 +194,7 @@ class OfflineDryRunScriptTest(unittest.TestCase):
 
     def test_rejects_spotify_mutating_or_import_flags(self):
         for flag, value in (
-            ("--update", "Mix"),
+            ("--append-to-playlist", "Mix"),
             ("--logout", None),
         ):
             argv = [flag] if value is None else [flag, value]

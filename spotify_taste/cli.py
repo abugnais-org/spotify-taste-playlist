@@ -239,12 +239,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Override the LLM model name (e.g. gemini-3.5-flash, gpt-6.2-sol, deepseek-v4.1-flash).",
     )
     parser.add_argument(
-        "--update",
+        "--append-to-playlist",
         default=None,
         metavar="NAME_OR_URL",
         help=(
-            "Rolling playlist: append new tracks to the existing playlist with this "
-            "exact name or URL, or create it with this exact name if missing."
+            "Append new tracks to an existing playlist with this exact name or URL, "
+            "or create it with this exact name if missing."
         ),
     )
     parser.add_argument(
@@ -409,7 +409,7 @@ def _run_metadata(
         "prefer_genres": args.prefer_genre,
         "bpm_min": args.bpm_min,
         "bpm_max": args.bpm_max,
-        "update_playlist": args.update,
+        "append_to_playlist": args.append_to_playlist,
         "refine_sample": (
             not args.no_refine_sample
             and liked_count > MAX_LIKED_IN_PROMPT
@@ -511,8 +511,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         spotify = SpotifyClient(access_token)
 
         rolling: dict | None = None
-        if args.update:
-            rolling = _resolve_rolling_playlist(spotify, args.update)
+        if args.append_to_playlist:
+            rolling = _resolve_rolling_playlist(spotify, args.append_to_playlist)
             if rolling["exists"]:
                 print(
                     f"Found rolling playlist '{rolling['name']}' "
