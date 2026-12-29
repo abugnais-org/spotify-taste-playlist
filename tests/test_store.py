@@ -61,6 +61,14 @@ class TasteStoreTest(unittest.TestCase):
         cached = self.store.get_search_cache("Song (Remastered)", "the artist")
         self.assertEqual(cached, self.track)
 
+    def test_search_cache_ignores_corrupted_artists_json(self):
+        self.store.put_search_cache("Song", "Artist", self.track)
+        conn = sqlite3.connect(self.store.path)
+        conn.execute("UPDATE search_cache SET artists_json = 'not json'")
+        conn.commit()
+        conn.close()
+        self.assertIsNone(self.store.get_search_cache("Song", "Artist"))
+
     def test_old_search_cache_schema_is_migrated_and_cleared(self):
         path = Path(self._tmp.name) / "old.db"
         conn = sqlite3.connect(path)

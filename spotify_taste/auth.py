@@ -59,7 +59,10 @@ def _post_form(url: str, data: dict[str, str], timeout: int = 30) -> dict[str, A
     )
     try:
         with urlopen(req, timeout=timeout) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+            raw = resp.read()
+        token = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"Spotify token request returned invalid JSON: {exc}") from exc
     except HTTPError as exc:
         body = exc.read().decode("utf-8", errors="replace")
         raise RuntimeError(f"Spotify token request failed ({exc.code}): {body}") from exc
@@ -67,6 +70,9 @@ def _post_form(url: str, data: dict[str, str], timeout: int = 30) -> dict[str, A
         raise RuntimeError(f"Network error contacting Spotify auth: {exc.reason}") from exc
     except OSError as exc:
         raise RuntimeError(f"Network error contacting Spotify auth: {exc}") from exc
+    if not isinstance(token, dict):
+        raise RuntimeError("Spotify token request returned an unexpected response.")
+    return token
 
 
 def _save_token(path: Path, token_data: dict[str, Any]) -> None:
@@ -95,7 +101,7 @@ def _load_token(path: Path) -> dict[str, Any] | None:
         return None
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None
     return data if isinstance(data, dict) else None
 

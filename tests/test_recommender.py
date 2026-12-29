@@ -253,6 +253,7 @@ class RecommenderTest(unittest.TestCase):
             model="m",
             target_count=1,
             suggest_fn=fake_suggest,
+            new_artist_ratio=0,
         )
         self.assertEqual([t.id for t in selected], ["q2"])
         self.assertEqual(reasons["q2"], "another song by a liked artist")
@@ -927,7 +928,7 @@ class RecommenderTest(unittest.TestCase):
             model="m",
             target_count=2,
             suggest_fn=fake_suggest,
-            new_artist_ratio=0,
+            new_artist_ratio=1,
             on_round=events.append,
         )
         self.assertEqual([t.id for t in selected], ["s1", "o1"])
@@ -1029,6 +1030,81 @@ class RecommenderTest(unittest.TestCase):
         )
         self.assertEqual([t.id for t in selected], ["k0", "n0", "n1", "n2"])
 
+    def test_prompt_and_selection_use_same_new_artist_rounding(self):
+        liked = [
+            Track(id=f"l{i}", uri=f"u:l{i}", name=f"Liked {i}", artists=(f"Known {i}",))
+            for i in range(5)
+        ]
+        search_map = {}
+        suggestions = []
+        for i in range(5):
+            search_map[(f"New Song {i}", f"New {i}")] = Track(
+                id=f"n{i}", uri=f"u:n{i}", name=f"New Song {i}", artists=(f"New {i}",)
+            )
+            search_map[(f"Known Song {i}", f"Known {i}")] = Track(
+                id=f"k{i}", uri=f"u:k{i}", name=f"Known Song {i}", artists=(f"Known {i}",)
+            )
+            suggestions.append(Suggestion(f"Known Song {i}", f"Known {i}", "known"))
+        for i in range(5):
+            suggestions.append(Suggestion(f"New Song {i}", f"New {i}", "new"))
+
+        captured_prompts = []
+
+        def fake_suggest(prompt, **kwargs):
+            captured_prompts.append(prompt)
+            return suggestions
+
+        selected, _, _, _ = generate_unique_tracks(
+            liked,
+            _FakeSearcher(search_map),
+            provider="opencode",
+            api_key="k",
+            model="m",
+            target_count=5,
+            suggest_fn=fake_suggest,
+            new_artist_ratio=0.5,
+        )
+        self.assertIn(
+            "Put exactly 17 songs by artists found in LIKED ARTISTS", captured_prompts[0]
+        )
+        self.assertIn(
+            "exactly 18 songs by NEW artists not in LIKED ARTISTS", captured_prompts[0]
+        )
+        self.assertEqual([t.id for t in selected if t.id.startswith("k")], ["k0", "k1"])
+        self.assertEqual(
+            [t.id for t in selected if t.id.startswith("n")], ["n0", "n1", "n2"]
+        )
+
+    def test_generate_unique_tracks_caps_new_artist_quota(self):
+        liked = [Track(id="l1", uri="u:l1", name="Liked", artists=("Liked Artist",))]
+        search_map = {
+            (f"New Song {i}", f"New Artist {i}"): Track(
+                id=f"n{i}", uri=f"u:n{i}", name=f"New Song {i}", artists=(f"New Artist {i}",)
+            )
+            for i in range(4)
+        }
+
+        def fake_suggest(prompt, **kwargs):
+            return [
+                Suggestion(f"New Song {i}", f"New Artist {i}", "new") for i in range(4)
+            ]
+
+        events = []
+        selected, _, _, _ = generate_unique_tracks(
+            liked,
+            _FakeSearcher(search_map),
+            provider="opencode",
+            api_key="k",
+            model="m",
+            target_count=2,
+            suggest_fn=fake_suggest,
+            new_artist_ratio=0.5,
+            on_round=events.append,
+        )
+        self.assertEqual([t.id for t in selected], ["n0"])
+        outcomes = [s["outcome"] for s in events[0]["suggestions"]]
+        self.assertEqual(outcomes, ["selected", "new_artist_quota", "new_artist_quota", "new_artist_quota"])
+
     def test_generate_unique_tracks_applies_track_filters(self):
         liked = [Track(id="l1", uri="u:l1", name="Liked Song", artists=("Liked Artist",))]
         candidates = {
@@ -1058,7 +1134,7 @@ class RecommenderTest(unittest.TestCase):
             model="m",
             target_count=1,
             suggest_fn=fake_suggest,
-            new_artist_ratio=0,
+            new_artist_ratio=1,
             exclude_live=True,
             min_year=2000,
             max_year=2020,
@@ -1136,6 +1212,7 @@ class RecommenderTest(unittest.TestCase):
             suggest_fn=fake_suggest,
             avoid_artists=["Bad Artist"],
             excluded_dedup_keys={("old song", "old artist")},
+            new_artist_ratio=1,
             on_round=events.append,
         )
 
@@ -1214,6 +1291,7 @@ class RecommenderTest(unittest.TestCase):
             model="m",
             target_count=3,
             suggest_fn=fake_suggest,
+            new_artist_ratio=1,
         )
         self.assertEqual([t.id for t in selected], ["n1", "n2", "n3"])
         self.assertEqual(reasons["n1"], "good vibe")

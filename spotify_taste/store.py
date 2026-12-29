@@ -254,7 +254,12 @@ class TasteStore:
             ).fetchone()
         if row is None:
             return None
-        artists = json.loads(row[3]) if row[3] else []
+        try:
+            artists = json.loads(row[3]) if row[3] else []
+        except (TypeError, json.JSONDecodeError):
+            return None
+        if not isinstance(artists, list):
+            return None
         return Track(
             id=str(row[0]),
             uri=str(row[1]),

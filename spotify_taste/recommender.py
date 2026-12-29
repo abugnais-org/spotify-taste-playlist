@@ -31,6 +31,11 @@ class TrackSearcher(Protocol):
     def search_track(self, title: str, artist: str, limit: int = 5) -> Track | None: ...
 
 
+def _split_artist_counts(count: int, new_artist_ratio: float) -> tuple[int, int]:
+    new_count = int(count * new_artist_ratio + 0.5)
+    return count - new_count, new_count
+
+
 def _parse_added_at(value: str) -> datetime | None:
     if not value:
         return None
@@ -136,8 +141,9 @@ def build_prompt(
     sampled_tracks: list[Track] | None = None,
     artist_sample_override: Sequence[str] | None = None,
 ) -> str:
-    prompt_new_count = int(count * new_artist_ratio + 0.5)
-    prompt_known_count = count - prompt_new_count
+    prompt_known_count, prompt_new_count = _split_artist_counts(
+        count, new_artist_ratio
+    )
     tempo_line = ""
     if bpm_min is not None and bpm_max is not None:
         tempo_line = (
@@ -710,9 +716,9 @@ def generate_unique_tracks(
     liked_ids = {t.id for t in liked_tracks}
     liked_keys = {t.dedup_key for t in liked_tracks}
     liked_artists = {normalize_text(a) for t in liked_tracks for a in t.artists if a}
-    new_quota = int(target_count * new_artist_ratio + 1e-9)
-    known_quota = target_count - new_quota
+    known_quota, new_quota = _split_artist_counts(target_count, new_artist_ratio)
     known_selected = 0
+    new_selected = 0
     rng = random.Random(seed) if seed is not None else None
     avoid_norm = {normalize_text(a) for a in avoid_artists or ()}
     excluded_ids = excluded_track_ids or set()
@@ -855,10 +861,15 @@ def generate_unique_tracks(
             if is_known_artist and known_selected >= known_quota:
                 entry["outcome"] = "known_artist_quota"
                 continue
+            if not is_known_artist and new_selected >= new_quota:
+                entry["outcome"] = "new_artist_quota"
+                continue
 
             entry["outcome"] = "selected"
             if is_known_artist:
                 known_selected += 1
+            else:
+                new_selected += 1
             if artist_key:
                 selected_artists.add(artist_key)
             selected.append(track)

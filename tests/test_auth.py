@@ -125,6 +125,22 @@ class ConfigAndAuthTest(unittest.TestCase):
         self.assertIn("user-library-read", query["scope"][0])
         self.assertIn("playlist-modify-private", query["scope"][0])
 
+    def test_post_form_invalid_json_becomes_runtime_error(self):
+        class BadResponse:
+            def read(self):
+                return b"<html>not json</html>"
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return None
+
+        with patch("spotify_taste.auth.urlopen", return_value=BadResponse()):
+            with self.assertRaises(RuntimeError) as ctx:
+                _post_form("https://example.test/token", {"grant_type": "x"})
+        self.assertIn("invalid JSON", str(ctx.exception))
+
     def test_post_form_timeout_becomes_network_error(self):
         with patch("spotify_taste.auth.urlopen", side_effect=TimeoutError("timed out")):
             with self.assertRaises(RuntimeError) as ctx:
