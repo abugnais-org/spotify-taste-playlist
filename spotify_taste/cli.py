@@ -25,6 +25,7 @@ from .store import TasteStore
 
 REFINE_CURATED_RATIO = 0.6
 LIKED_SONGS_CACHE_TTL_SECONDS = 2 * 24 * 60 * 60
+LLM_TEMPERATURE = 0.9
 
 
 def _refine_cache_key(
@@ -104,7 +105,7 @@ def _refined_prompt_sample(
         artist_limit=artist_limit,
         provider=provider,
         model=model,
-        temperature=args.temperature,
+        temperature=LLM_TEMPERATURE,
     )
     by_id = {track.id: track for track in liked_tracks}
     cached = None
@@ -132,7 +133,7 @@ def _refined_prompt_sample(
                 vibe=args.vibe,
                 prefer_genres=args.prefer_genre,
                 exclude_genres=args.exclude_genre,
-                temperature=args.temperature,
+                temperature=LLM_TEMPERATURE,
             )
         except RuntimeError as exc:
             print(
@@ -271,12 +272,6 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=None,
         help="Seed for reproducible liked-song sampling (default: random each run).",
-    )
-    parser.add_argument(
-        "--temperature",
-        type=float,
-        default=0.9,
-        help="LLM temperature between 0 and 2 (default: 0.9).",
     )
     parser.add_argument(
         "--vibe",
@@ -435,7 +430,7 @@ def _run_metadata(
         "provider": provider,
         "model": model,
         "seed": args.seed,
-        "temperature": args.temperature,
+        "temperature": LLM_TEMPERATURE,
         "vibe": args.vibe,
         "avoid": args.avoid,
         "count": args.count,
@@ -490,10 +485,6 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.count < 1:
         print("Error: --count must be at least 1.", file=sys.stderr)
-        return 1
-
-    if not 0 <= args.temperature <= 2:
-        print("Error: --temperature must be between 0 and 2.", file=sys.stderr)
         return 1
 
     if args.half_life_days < 0:
@@ -700,7 +691,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             max_liked_in_prompt=args.max_liked_in_prompt,
             on_status=print,
             seed=args.seed,
-            temperature=args.temperature,
+            temperature=LLM_TEMPERATURE,
             vibe=args.vibe,
             avoid_artists=args.avoid,
             excluded_track_ids=excluded_track_ids,
@@ -786,7 +777,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     provider=provider,
                     model=model,
                     seed=args.seed,
-                    temperature=args.temperature,
+                    temperature=LLM_TEMPERATURE,
                     theme=args.vibe,
                     dry_run=True,
                 )
@@ -859,7 +850,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     provider=provider,
                     model=model,
                     seed=args.seed,
-                    temperature=args.temperature,
+                    temperature=LLM_TEMPERATURE,
                     theme=args.vibe,
                     playlist_id=partial.id,
                     playlist_name=partial.name,
@@ -893,7 +884,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 provider=provider,
                 model=model,
                 seed=args.seed,
-                temperature=args.temperature,
+                temperature=LLM_TEMPERATURE,
                 theme=args.vibe,
                 playlist_id=playlist.id,
                 playlist_name=playlist.name,

@@ -99,12 +99,6 @@ class CliTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("--count", stderr.getvalue())
 
-    def test_temperature_out_of_range_returns_error(self):
-        with patch("sys.stderr", new=io.StringIO()) as stderr:
-            code = cli.main(["--temperature", "3"])
-        self.assertEqual(code, 1)
-        self.assertIn("--temperature", stderr.getvalue())
-
     def test_liked_songs_are_cached_across_runs(self):
         fake_cfg = self._fake_config()
         liked = [Track(id="l1", uri="spotify:track:l1", name="Liked", artists=("Art",))]
@@ -215,6 +209,7 @@ class CliTest(unittest.TestCase):
             ["--no-artifacts"],
             ["--import-playlist", "abc"],
             ["--public"],
+            ["--temperature", "3"],
         ):
             with patch("sys.stderr", new=io.StringIO()):
                 with self.assertRaises(SystemExit) as ctx:
@@ -776,7 +771,7 @@ class CliTest(unittest.TestCase):
         code, mock_gen, _, _, _, _ = self._invoke_cli(
             [
                 "--count", "1", 
-                "--seed", "7", "--temperature", "0.5",
+                "--seed", "7",
                 "--vibe", "running", "--avoid", "Bad Artist",
             ]
         )
@@ -789,7 +784,7 @@ class CliTest(unittest.TestCase):
             {(normalize_title(rec.name), normalize_text(rec.primary_artist))},
         )
         self.assertEqual(kwargs["seed"], 7)
-        self.assertEqual(kwargs["temperature"], 0.5)
+        self.assertEqual(kwargs["temperature"], 0.9)
         self.assertEqual(kwargs["vibe"], "running")
         self.assertEqual(kwargs["avoid_artists"], ["Bad Artist"])
 

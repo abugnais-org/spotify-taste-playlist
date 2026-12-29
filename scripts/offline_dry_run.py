@@ -164,7 +164,7 @@ def main(argv: list[str] | None = None) -> int:
                 artist_limit=cli.ARTIST_SAMPLE_SIZE,
                 provider=provider,
                 model=model,
-                temperature=args.temperature,
+                temperature=cli.LLM_TEMPERATURE,
             )
             by_id = {track.id: track for track in liked_tracks}
             try:
