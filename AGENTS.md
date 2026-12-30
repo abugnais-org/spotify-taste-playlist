@@ -16,7 +16,7 @@ Source layout:
 - `spotify_taste/spotify.py` — Spotify Web API client (liked songs, search,
   playlists, retries).
 - `spotify_taste/auth.py` — PKCE OAuth, token refresh/storage, localhost callback.
-- `spotify_taste/store.py` — SQLite caches and run history (schema version 6).
+- `spotify_taste/store.py` — SQLite caches and run history (schema version 7).
 - `spotify_taste/config.py` — `.env` loading, env config, provider resolution.
 - `spotify_taste/artifacts.py` — private per-run prompt/suggestion/metadata files.
 - `spotify_taste/models.py` — `Track`, `Suggestion`, `Playlist`, text normalization.
@@ -97,8 +97,6 @@ Defaults (all overrideable via env):
   - `runs` / `generated_tracks`: dry-run history and created-playlist history used
     to exclude previously created tracks (history exclusion is always on).
   - `search_cache`: Spotify search resolutions, keyed by normalized title/artist.
-  - `sample_cache`: vibe/genre-refined curated track IDs + artist names, keyed by
-    library IDs, vibe/genres, limits, provider/model/temperature.
   - `liked_tracks_cache`: ordered Liked Songs snapshot, TTL 2 days; stale list is
     used as a fallback if Spotify refresh fails (e.g. rate limit).
 - Track cache/token: `~/.config/spotify-taste-playlist/token.json`
@@ -134,8 +132,7 @@ Important debugging notes:
 - Refinement: when a vibe or genre flag is set and Liked Songs > 250, one pre-filter
   LLM call selects up to 150 tracks and up to 25 artists from the full Liked Songs/
   Artists lists (`keep_ids`, `keep_artists`). The remaining prompt sample is filled
-  with normal sampling; results are cached in `sample_cache`. `--no-refine-sample`
-  disables it.
+  with normal sampling. `--no-refine-sample` disables it.
 - Selection enforces both known and new artist quotas (half-up split) and artist
   cap of 1 per primary artist; `--new-artist-ratio` is validated in `[0, 1]`, and
   `--count` is limited to 1–100.

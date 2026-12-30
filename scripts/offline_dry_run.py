@@ -140,41 +140,29 @@ def main(argv: list[str] | None = None) -> int:
 
     original_refine = cli._refined_prompt_sample
 
-    def refine_with_preview(liked_tracks, *, store, provider, api_key, model, args):
-        result = original_refine(
-            liked_tracks,
-            store=store,
-            provider=provider,
-            api_key=api_key,
-            model=model,
-            args=args,
-        )
+    def refine_with_preview(liked_tracks, *, provider, api_key, model, args):
+        captured: dict[str, list] = {}
+        original_select = cli.select_liked_tracks
+
+        def capture_select(*select_args, **select_kwargs):
+            curated, artists = original_select(*select_args, **select_kwargs)
+            captured["curated"] = curated
+            return curated, artists
+
+        with patch.object(cli, "select_liked_tracks", side_effect=capture_select):
+            result = original_refine(
+                liked_tracks,
+                provider=provider,
+                api_key=api_key,
+                model=model,
+                args=args,
+            )
         if result is not None:
             pool_limit = max(
                 1, int(cli.MAX_LIKED_IN_PROMPT * cli.REFINE_CURATED_RATIO)
             )
-            cache_key = cli._refine_cache_key(
-                liked_tracks,
-                vibe=args.vibe,
-                prefer_genres=args.prefer_genre,
-                exclude_genres=args.exclude_genre,
-                limit=pool_limit,
-                artist_limit=cli.ARTIST_SAMPLE_SIZE,
-                provider=provider,
-                model=model,
-                temperature=cli.LLM_TEMPERATURE,
-            )
-            by_id = {track.id: track for track in liked_tracks}
-            try:
-                cached = store.get_sample_cache(cache_key) or ([], [])
-            except (OSError, sqlite3.Error):
-                cached = ([], [])
-            curated_ids, curated_artists = cached
-            curated = [
-                by_id[track_id] for track_id in curated_ids if track_id in by_id
-            ][:pool_limit]
-            if not curated:
-                curated = result[0][:pool_limit]
+            curated = (captured.get("curated") or result[0])[:pool_limit]
+            curated_artists = result[1]
             print(f"\nRefined Liked Songs list ({len(curated)} curated):")
             for idx, track in enumerate(curated, start=1):
                 print(f"{idx:2d}. {track.display()}")

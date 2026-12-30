@@ -46,12 +46,6 @@ CREATE TABLE IF NOT EXISTS search_cache (
     cached_at TEXT,
     PRIMARY KEY(norm_title, norm_artist)
 );
-CREATE TABLE IF NOT EXISTS sample_cache (
-    cache_key TEXT PRIMARY KEY,
-    track_ids_json TEXT,
-    artists_json TEXT,
-    created_at TEXT
-);
 CREATE TABLE IF NOT EXISTS liked_tracks_cache (
     position INTEGER PRIMARY KEY,
     track_id TEXT,
@@ -111,13 +105,8 @@ class TasteStore:
                             (normalize_title(title), normalize_text(artist), row_id),
                         )
                     conn.execute("DELETE FROM search_cache")
-                sample_columns = {
-                    row[1] for row in conn.execute("PRAGMA table_info(sample_cache)")
-                }
-                if "artists_json" not in sample_columns:
-                    conn.execute("ALTER TABLE sample_cache ADD COLUMN artists_json TEXT")
-                    conn.execute("DELETE FROM sample_cache")
-                conn.execute("PRAGMA user_version = 6")
+                conn.execute("DROP TABLE IF EXISTS sample_cache")
+                conn.execute("PRAGMA user_version = 7")
         try:
             os.chmod(self.path, 0o600)
         except OSError:
@@ -270,29 +259,6 @@ class TasteStore:
             release_year=int(row[6]) if row[6] is not None else None,
         )
 
-    def get_sample_cache(
-        self, cache_key: str
-    ) -> tuple[list[str], list[str]] | None:
-        with closing(sqlite3.connect(self.path)) as conn:
-            row = conn.execute(
-                """
-                SELECT track_ids_json, artists_json
-                FROM sample_cache
-                WHERE cache_key = ?
-                """,
-                (cache_key,),
-            ).fetchone()
-        if row is None:
-            return None
-        try:
-            values = json.loads(row[0])
-            artists = json.loads(row[1])
-        except (TypeError, json.JSONDecodeError):
-            return None
-        if not isinstance(values, list) or not isinstance(artists, list):
-            return None
-        return [str(value) for value in values], [str(artist) for artist in artists]
-
     def get_liked_tracks_cache(self, *, max_age_seconds: float) -> list[Track] | None:
         with closing(sqlite3.connect(self.path)) as conn:
             rows = conn.execute(
@@ -361,28 +327,6 @@ class TasteStore:
                         )
                         for position, track in enumerate(tracks)
                     ],
-                )
-
-    def put_sample_cache(
-        self,
-        cache_key: str,
-        track_ids: Sequence[str],
-        artist_names: Sequence[str],
-    ) -> None:
-        with closing(sqlite3.connect(self.path)) as conn:
-            with conn:
-                conn.execute(
-                    """
-                    INSERT OR REPLACE INTO sample_cache (
-                        cache_key, track_ids_json, artists_json, created_at
-                    ) VALUES (?, ?, ?, ?)
-                    """,
-                    (
-                        cache_key,
-                        json.dumps(list(track_ids)),
-                        json.dumps(list(artist_names)),
-                        _utc_now_iso(),
-                    ),
                 )
 
     def put_search_cache(self, title: str, artist: str, track: Track) -> None:

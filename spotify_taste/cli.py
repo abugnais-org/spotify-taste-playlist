@@ -1,6 +1,4 @@
 import argparse
-import hashlib
-import json
 import os
 import random
 import re
@@ -30,34 +28,6 @@ MAX_LIKED_IN_PROMPT = 250
 HALF_LIFE_DAYS = 365.0
 MAX_PER_ARTIST = 0
 MAX_PLAYLIST_COUNT = 100
-
-
-def _refine_cache_key(
-    liked_tracks: list[Track],
-    *,
-    vibe: str | None,
-    prefer_genres: Sequence[str] | None,
-    exclude_genres: Sequence[str] | None,
-    limit: int,
-    artist_limit: int,
-    provider: str,
-    model: str,
-    temperature: float,
-) -> str:
-    payload = {
-        "library": sorted(track.id for track in liked_tracks),
-        "vibe": vibe or "",
-        "prefer_genres": sorted(prefer_genres or []),
-        "exclude_genres": sorted(exclude_genres or []),
-        "limit": limit,
-        "artist_limit": artist_limit,
-        "provider": provider,
-        "model": model,
-        "temperature": temperature,
-    }
-    return hashlib.sha256(
-        json.dumps(payload, sort_keys=True).encode("utf-8")
-    ).hexdigest()
 
 
 def _complete_artist_sample(
@@ -92,7 +62,6 @@ def _complete_artist_sample(
 def _refined_prompt_sample(
     liked_tracks: list[Track],
     *,
-    store: TasteStore,
     provider: str,
     api_key: str,
     model: str,
@@ -100,79 +69,39 @@ def _refined_prompt_sample(
 ) -> tuple[list[Track], list[str]] | None:
     pool_limit = max(1, int(MAX_LIKED_IN_PROMPT * REFINE_CURATED_RATIO))
     artist_limit = ARTIST_SAMPLE_SIZE
-    cache_key = _refine_cache_key(
-        liked_tracks,
-        vibe=args.vibe,
-        prefer_genres=args.prefer_genre,
-        exclude_genres=args.exclude_genre,
-        limit=pool_limit,
-        artist_limit=artist_limit,
-        provider=provider,
-        model=model,
-        temperature=LLM_TEMPERATURE,
-    )
-    by_id = {track.id: track for track in liked_tracks}
-    cached = None
     try:
-        cached = store.get_sample_cache(cache_key)
-    except (OSError, sqlite3.Error):
-        cached = None
-    curated: list[Track] = []
-    artist_names: list[str] = []
-    if cached is not None:
-        cached_ids, cached_artists = cached
-        curated = [
-            by_id[track_id] for track_id in cached_ids if track_id in by_id
-        ][:pool_limit]
-        artist_names = list(cached_artists)
+        curated, artist_names = select_liked_tracks(
+            liked_tracks,
+            limit=pool_limit,
+            artist_limit=artist_limit,
+            provider=provider,
+            api_key=api_key,
+            model=model,
+            vibe=args.vibe,
+            prefer_genres=args.prefer_genre,
+            exclude_genres=args.exclude_genre,
+            temperature=LLM_TEMPERATURE,
+        )
+    except RuntimeError as exc:
+        print(
+            f"Warning: could not refine Liked Songs sample ({exc}); using standard sample.",
+            file=sys.stderr,
+        )
+        return None
+    curated = curated[:pool_limit]
     if not curated:
-        try:
-            curated, artist_names = select_liked_tracks(
-                liked_tracks,
-                limit=pool_limit,
-                artist_limit=artist_limit,
-                provider=provider,
-                api_key=api_key,
-                model=model,
-                vibe=args.vibe,
-                prefer_genres=args.prefer_genre,
-                exclude_genres=args.exclude_genre,
-                temperature=LLM_TEMPERATURE,
-            )
-        except RuntimeError as exc:
-            print(
-                f"Warning: could not refine Liked Songs sample ({exc}); using standard sample.",
-                file=sys.stderr,
-            )
-            return None
-        curated = curated[:pool_limit]
-        if not curated:
-            print(
-                "Warning: vibe/genre refinement selected no Liked Songs; using standard sample.",
-                file=sys.stderr,
-            )
-            return None
-        artist_names = _complete_artist_sample(
-            liked_tracks,
-            artist_names,
-            curated,
-            limit=artist_limit,
-            rng=random.Random(args.seed) if args.seed is not None else None,
+        print(
+            "Warning: vibe/genre refinement selected no Liked Songs; using standard sample.",
+            file=sys.stderr,
         )
-        try:
-            store.put_sample_cache(
-                cache_key, [track.id for track in curated], artist_names
-            )
-        except (OSError, sqlite3.Error):
-            pass
-    else:
-        artist_names = _complete_artist_sample(
-            liked_tracks,
-            artist_names,
-            curated,
-            limit=artist_limit,
-            rng=random.Random(args.seed) if args.seed is not None else None,
-        )
+        return None
+    artist_names = _complete_artist_sample(
+        liked_tracks,
+        artist_names,
+        curated,
+        limit=artist_limit,
+        rng=random.Random(args.seed) if args.seed is not None else None,
+    )
     curated_ids = {track.id for track in curated}
     fill_count = MAX_LIKED_IN_PROMPT - len(curated)
     fill: list[Track] = []
@@ -600,7 +529,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         if refine_enabled:
             refined = _refined_prompt_sample(
                 liked_tracks,
-                store=store,
                 provider=provider,
                 api_key=api_key,
                 model=model,

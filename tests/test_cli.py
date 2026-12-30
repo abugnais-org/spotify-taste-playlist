@@ -343,7 +343,7 @@ class CliTest(unittest.TestCase):
             mock_gen.call_args.kwargs["prefer_genres"], ["rock", "metal", "soul"]
         )
 
-    def test_vibe_sample_refinement_uses_cache_and_fills(self):
+    def test_vibe_sample_refinement_runs_every_time_and_fills(self):
         liked = [
             Track(
                 id=f"l{i}",
@@ -394,14 +394,16 @@ class CliTest(unittest.TestCase):
             patch.object(
                 cli, "generate_unique_tracks", return_value=([rec], {}, None, None)
             ) as mock_gen2,
-            patch.object(cli, "select_liked_tracks") as mock_select2,
+            patch.object(
+                cli, "select_liked_tracks", return_value=([liked[7]], ["Artist 7"])
+            ) as mock_select2,
             patch("sys.stdout", new=io.StringIO()),
             patch("sys.stderr", new=io.StringIO()),
         ):
             code2 = cli.main(args)
 
         self.assertEqual(code2, 0)
-        mock_select2.assert_not_called()
+        mock_select2.assert_called_once()
         override2 = mock_gen2.call_args.kwargs["sample_override"]
         self.assertEqual([t.id for t in override2], [t.id for t in override])
         artists2 = mock_gen2.call_args.kwargs["artist_sample_override"]

@@ -60,7 +60,7 @@ Common flags:
 - Final selected tracks are shuffled before printing/creating/appending to the playlist (`--seed` makes the order reproducible).
 - Suggestions are resolved on Spotify, preferring album versions over live recordings, and deduplicated against Liked Songs and previously generated playlists (remaster/edition suffixes ignored).
 - Song sampling is recency-weighted; the prompt shows 25 liked artists with song counts, and the sampled Liked Songs grouped by artist.
-- When `--vibe` or genre flags are set, a pre-filter LLM call over the full Liked Songs and Liked Artists lists selects vibe/genre-relevant tracks (up to 60% of the prompt sample) and up to 25 liked artists for the `LIKED ARTISTS SAMPLE`; the remaining tracks are filled with the normal sampler. Results are cached in SQLite; `--no-refine-sample` disables this.
+- When `--vibe` or genre flags are set, a pre-filter LLM call over the full Liked Songs and Liked Artists lists selects vibe/genre-relevant tracks (up to 60% of the prompt sample) and up to 25 liked artists for the `LIKED ARTISTS SAMPLE`; the remaining tracks are filled with the normal sampler. `--no-refine-sample` disables this.
 - Your Liked Songs, run history, and search cache live in SQLite at `~/.config/spotify-taste-playlist/app.db`. Dry runs never exclude tracks.
 - Liked Songs are cached for 2 days to avoid refetching them from Spotify on every run; if refreshing fails (e.g. rate limit), the CLI warns and falls back to the stale cached list.
 - Run artifacts (exact prompts, suggestions, metadata) are saved privately under `~/.config/spotify-taste-playlist/runs/` (dirs `0700`, files `0600`).

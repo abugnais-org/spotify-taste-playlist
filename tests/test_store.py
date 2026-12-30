@@ -108,17 +108,9 @@ class TasteStoreTest(unittest.TestCase):
                 "cached_at",
             },
         )
-        self.assertEqual(version, 6)
+        self.assertEqual(version, 7)
 
-    def test_sample_cache_round_trip_and_miss(self):
-        self.assertIsNone(self.store.get_sample_cache("missing"))
-        self.store.put_sample_cache("key1", ["t1", "t2"], ["Artist 1", "Artist 2"])
-        self.assertEqual(
-            self.store.get_sample_cache("key1"),
-            (["t1", "t2"], ["Artist 1", "Artist 2"]),
-        )
-
-    def test_old_sample_cache_without_artists_is_cleared_on_migration(self):
+    def test_removed_sample_cache_table_is_dropped_on_open(self):
         path = Path(self._tmp.name) / "old-sample.db"
         conn = sqlite3.connect(path)
         conn.executescript(
@@ -126,23 +118,30 @@ class TasteStoreTest(unittest.TestCase):
             CREATE TABLE sample_cache (
                 cache_key TEXT PRIMARY KEY,
                 track_ids_json TEXT,
+                artists_json TEXT,
                 created_at TEXT
             );
-            INSERT INTO sample_cache VALUES ('key1', '["t1"]', '2026-01-01');
-            PRAGMA user_version = 5;
+            INSERT INTO sample_cache VALUES (
+                'key1', '["t1"]', '["Artist 1"]', '2026-01-01'
+            );
+            PRAGMA user_version = 6;
             """
         )
         conn.close()
 
-        store = TasteStore(path)
+        TasteStore(path)
 
-        self.assertIsNone(store.get_sample_cache("key1"))
         conn = sqlite3.connect(path)
-        columns = {row[1] for row in conn.execute("PRAGMA table_info(sample_cache)")}
+        tables = {
+            row[0]
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            )
+        }
         version = conn.execute("PRAGMA user_version").fetchone()[0]
         conn.close()
-        self.assertIn("artists_json", columns)
-        self.assertEqual(version, 6)
+        self.assertNotIn("sample_cache", tables)
+        self.assertEqual(version, 7)
 
     def test_liked_tracks_cache_round_trip_and_replaces(self):
         first = Track(
@@ -232,7 +231,7 @@ class TasteStoreTest(unittest.TestCase):
         cache_count = conn.execute("SELECT COUNT(*) FROM search_cache").fetchone()[0]
         conn.close()
         self.assertEqual(row, (normalize_title("夜に駆ける"), normalize_text("YOASOBI")))
-        self.assertEqual(version, 6)
+        self.assertEqual(version, 7)
         self.assertEqual(cache_count, 0)
 
     def test_config_db_path_env_override_expands_user(self):
