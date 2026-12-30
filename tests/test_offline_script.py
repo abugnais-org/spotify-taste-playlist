@@ -196,6 +196,7 @@ class OfflineDryRunScriptTest(unittest.TestCase):
         for flag, value in (
             ("--append-to-playlist", "Mix"),
             ("--logout", None),
+            ("--refresh-liked-songs", None),
         ):
             argv = [flag] if value is None else [flag, value]
             with patch("sys.stderr", new=io.StringIO()) as stderr:

@@ -338,6 +338,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Do not automatically open the browser during Spotify authorization.",
     )
     parser.add_argument(
+        "--refresh-liked-songs",
+        action="store_true",
+        help="Ignore the cached Liked Songs and fetch a fresh list from Spotify.",
+    )
+    parser.add_argument(
         "--logout",
         action="store_true",
         help="Clear the cached Spotify token and exit.",
@@ -540,16 +545,21 @@ def main(argv: Sequence[str] | None = None) -> int:
             excluded_dedup_keys |= {track.dedup_key for track in rolling["tracks"]}
 
         liked_tracks: list[Track] | None = None
-        try:
-            liked_tracks = store.get_liked_tracks_cache(
-                max_age_seconds=LIKED_SONGS_CACHE_TTL_SECONDS
-            )
-        except (OSError, sqlite3.Error):
-            liked_tracks = None
+        if not args.refresh_liked_songs:
+            try:
+                liked_tracks = store.get_liked_tracks_cache(
+                    max_age_seconds=LIKED_SONGS_CACHE_TTL_SECONDS
+                )
+            except (OSError, sqlite3.Error):
+                liked_tracks = None
         if liked_tracks is not None:
             print(f"Using cached Liked Songs ({len(liked_tracks)} songs from the last 2 days).")
         else:
-            print("Fetching your Spotify Liked Songs...")
+            print(
+                "Refreshing your Spotify Liked Songs..."
+                if args.refresh_liked_songs
+                else "Fetching your Spotify Liked Songs..."
+            )
             try:
                 liked_tracks = spotify.get_all_liked_tracks()
             except RuntimeError as exc:

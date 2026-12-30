@@ -31,7 +31,7 @@ python3 -m spotify_taste.cli --vibe "running"   # steer picks toward a vibe/acti
 python3 -m spotify_taste.cli --append-to-playlist "Running Mix" --vibe running   # append to a rolling playlist
 ```
 
-Offline prompt/LLM testing (no Spotify API calls, uses cached Liked Songs; normal flags work except `--append-to-playlist`, `--logout`):
+Offline prompt/LLM testing (no Spotify API calls, uses cached Liked Songs; normal flags work except `--append-to-playlist`, `--logout`, `--refresh-liked-songs`):
 
 ```bash
 python3 scripts/offline_dry_run.py --vibe "sunday afternoon" --prefer-genre soul --prefer-genre jazz
@@ -50,6 +50,7 @@ Common flags:
 - `--bpm-min` / `--bpm-max` — prompt-guided tempo range (estimated, not a hard filter)
 - `--append-to-playlist NAME_OR_URL` — rolling playlist: append new tracks to the existing playlist, or create it with that exact name if missing
 - `--avoid ARTIST`, `--seed`, `--provider`, `--model`
+- `--refresh-liked-songs` — ignore the 2-day Liked Songs cache and fetch a fresh list from Spotify
 - `--no-refine-sample`, `--no-browser`, `--logout`
 
 ## How it works

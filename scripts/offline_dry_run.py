@@ -22,10 +22,11 @@ from spotify_taste.config import AppConfig  # noqa: E402
 from spotify_taste.models import Track  # noqa: E402
 from spotify_taste.store import TasteStore  # noqa: E402
 
-UNSUPPORTED_FLAGS = {"--logout", "--append-to-playlist"}
+UNSUPPORTED_FLAGS = {"--logout", "--append-to-playlist", "--refresh-liked-songs"}
 UNSUPPORTED_DESCRIPTIONS = {
     "--logout": "clearing the Spotify token",
     "--append-to-playlist": "appending to a real Spotify playlist",
+    "--refresh-liked-songs": "refreshing Liked Songs from Spotify",
 }
 
 

@@ -56,7 +56,8 @@ python3 -m spotify_taste.cli --append-to-playlist "Running Mix" --vibe running
 Current common flags: `--count`, `--provider`, `--model`, `--append-to-playlist`,
 `--dry-run`, `--seed`, `--vibe`/`--theme`, `--avoid`, `--new-artist-ratio`,
 `--exclude-live`, `--min-year`, `--max-year`, `--exclude-genre`, `--prefer-genre`,
-`--bpm-min`, `--bpm-max`, `--no-refine-sample`, `--no-browser`, `--logout`.
+`--bpm-min`, `--bpm-max`, `--no-refine-sample`, `--no-browser`,
+`--refresh-liked-songs`, `--logout`.
 
 Do not reintroduce removed flags without an explicit request: `--update` (renamed
 `--append-to-playlist`), `--name`, `--description`, `--artifacts-dir`,
@@ -78,7 +79,8 @@ python3 scripts/offline_dry_run.py --count 60
 - Loads Liked Songs from the SQLite cache (ignores TTL; errors if cache is empty).
 - Patches out OAuth/token refresh; Spotify searches return synthetic
   `offline-<hash>` tracks and are **not** written to the real `search_cache`.
-- Rejects `--append-to-playlist` and `--logout`; other normal flags pass through.
+- Rejects `--append-to-playlist`, `--logout`, and `--refresh-liked-songs`; other
+  normal flags pass through.
 - Prints the refined Liked Songs and artists lists, a table of every round's LLM
   suggestions with outcomes/details/reasons, and the final selected tracks.
 - Still writes normal dry-run artifacts and history to the configured DB/runs dir.

@@ -130,6 +130,37 @@ class CliTest(unittest.TestCase):
         self.assertEqual(mock_liked.call_count, 1)
         self.assertIn("cached", stdout.getvalue().lower())
 
+    def test_refresh_liked_songs_flag_bypasses_fresh_cache(self):
+        fake_cfg = self._fake_config()
+        liked_old = [
+            Track(id="l1", uri="spotify:track:l1", name="Old Liked", artists=("Art",))
+        ]
+        liked_new = [
+            Track(id="l2", uri="spotify:track:l2", name="New Liked", artists=("Art",))
+        ]
+        rec = Track(id="r1", uri="spotify:track:r1", name="New Song", artists=("New Art",))
+        with (
+            patch.object(cli.AppConfig, "from_env", return_value=fake_cfg),
+            patch.object(cli, "get_access_token", return_value="tok"),
+            patch.object(
+                cli.SpotifyClient,
+                "get_all_liked_tracks",
+                side_effect=[liked_old, liked_new],
+            ) as mock_liked,
+            patch.object(
+                cli, "generate_unique_tracks", return_value=([rec], {}, "N", "D")
+            ) as mock_gen,
+            patch("sys.stdout", new=io.StringIO()),
+            patch("sys.stderr", new=io.StringIO()),
+        ):
+            self.assertEqual(cli.main(["--count", "1", "--dry-run"]), 0)
+            self.assertEqual(
+                cli.main(["--count", "1", "--dry-run", "--refresh-liked-songs"]), 0
+            )
+
+        self.assertEqual(mock_liked.call_count, 2)
+        self.assertEqual(mock_gen.call_args.args[0], liked_new)
+
     def test_expired_liked_songs_cache_is_refetched(self):
         fake_cfg = self._fake_config()
         liked = [Track(id="l1", uri="spotify:track:l1", name="Liked", artists=("Art",))]
