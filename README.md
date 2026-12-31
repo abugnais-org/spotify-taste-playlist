@@ -56,9 +56,9 @@ Common flags:
 ## CI and AI review
 
 - `tests.yml` runs `ruff` and the `unittest` suite on pushes and pull requests.
-- `ai-review.yml` has a caller-side fork guard and then calls the centralized reusable workflow in [`abugnais/ai-review-workflow`](https://github.com/abugnais/ai-review-workflow) pinned to a commit SHA. It runs on `pull_request_target` from the trusted base workflow, posts an update-in-place PR comment, and fails the required `ai-review / ai-review` check (caller job / reusable job) when DeepSeek requests changes. It needs the `OPENCODE_API_KEY` repository secret; fork PRs are rejected by the guard before the reusable workflow is invoked.
+- `ai-review.yml` has a caller-side fork guard and then calls the centralized reusable workflow in [`abugnais-org/ai-review-workflow`](https://github.com/abugnais-org/ai-review-workflow) pinned to a commit SHA. It runs on `pull_request_target` from the trusted base workflow, posts an update-in-place PR comment, and fails the required `ai-review / ai-review` check (caller job / reusable job) when DeepSeek requests changes. It uses the organization-level `OPENCODE_API_KEY` secret; fork PRs are rejected by the guard before the reusable workflow is invoked.
 
-To reuse this reviewer in another repository, copy the caller workflow example from the [`abugnais/ai-review-workflow`](https://github.com/abugnais/ai-review-workflow) README, set an `OPENCODE_API_KEY` secret there, allow `pull_request_target` for `.github/workflows/ai-review.yml` in its Actions policy (required for public repos), and require the `ai-review / ai-review` status check.
+To reuse this reviewer in another repository, copy the caller workflow example from the [`abugnais-org/ai-review-workflow`](https://github.com/abugnais-org/ai-review-workflow) README, rely on the organization-level `OPENCODE_API_KEY` secret shared with all organization repositories, allow `pull_request_target` for `.github/workflows/ai-review.yml` in its Actions policy (required for public repos), and require the `ai-review / ai-review` status check.
 
 ## How it works
 
