@@ -100,6 +100,29 @@ def _github(
     )
 
 
+def _github_paginated(
+    url: str,
+    token: str,
+    *,
+    opener=urlopen,
+) -> list:
+    results: list = []
+    page = 1
+    separator = "&" if "?" in url else "?"
+    while True:
+        batch = _github(
+            f"{url}{separator}page={page}",
+            token,
+            opener=opener,
+        )
+        if not isinstance(batch, list):
+            raise RuntimeError("GitHub returned an unexpected list payload.")
+        results.extend(batch)
+        if len(batch) < 100:
+            return results
+        page += 1
+
+
 def _call_model(
     prompt: str,
     *,
@@ -192,22 +215,31 @@ def build_prompt(
     )
 
 
+def _load_json_object(text: str) -> dict:
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError as exc:
+        decoder = json.JSONDecoder()
+        for index, char in enumerate(text):
+            if char != "{":
+                continue
+            try:
+                candidate, _ = decoder.raw_decode(text[index:])
+            except json.JSONDecodeError:
+                continue
+            if isinstance(candidate, dict):
+                return candidate
+        raise ValueError(f"Review is not valid JSON: {exc}") from exc
+    if not isinstance(parsed, dict):
+        raise ValueError("Review JSON must be an object.")
+    return parsed
+
+
 def parse_review(raw: str) -> dict:
     text = raw.strip()
     text = re.sub(r"^```(?:json)?\s*", "", text)
     text = re.sub(r"\s*```$", "", text).strip()
-    try:
-        data = json.loads(text)
-    except json.JSONDecodeError as exc:
-        match = re.search(r"\{.*\}", text, re.DOTALL)
-        if not match:
-            raise ValueError(f"Review is not valid JSON: {exc}") from exc
-        try:
-            data = json.loads(match.group(0))
-        except json.JSONDecodeError as inner:
-            raise ValueError(f"Review is not valid JSON: {inner}") from inner
-    if not isinstance(data, dict):
-        raise ValueError("Review JSON must be an object.")
+    data = _load_json_object(text)
     approved = data.get("approved")
     if not isinstance(approved, bool):
         raise ValueError("Review JSON must contain a boolean 'approved' field.")
@@ -259,9 +291,9 @@ def upsert_comment(
     opener=urlopen,
 ) -> None:
     comments_url = f"{base_url}/issues/{number}/comments"
-    existing = _github(f"{comments_url}?per_page=100", token, opener=opener)
-    if not isinstance(existing, list):
-        raise RuntimeError("GitHub returned an unexpected comments payload.")
+    existing = _github_paginated(
+        f"{comments_url}?per_page=100", token, opener=opener
+    )
     comment_id = None
     for comment in existing:
         if not isinstance(comment, dict):
@@ -324,13 +356,11 @@ def main(env: dict[str, str] | None = None, opener=urlopen) -> int:
         pr = _github(f"{base_url}/pulls/{number}", token, opener=opener)
         if not isinstance(pr, dict):
             raise RuntimeError("GitHub returned an unexpected pull request payload.")
-        files = _github(
+        files = _github_paginated(
             f"{base_url}/pulls/{number}/files?per_page=100",
             token,
             opener=opener,
         )
-        if not isinstance(files, list):
-            raise RuntimeError("GitHub returned an unexpected files payload.")
         diff = build_diff(files)
         prompt = build_prompt(
             title=str(pr.get("title") or ""),
@@ -351,6 +381,22 @@ def main(env: dict[str, str] | None = None, opener=urlopen) -> int:
         )
     except (RuntimeError, ValueError) as exc:
         print(f"Error: AI review failed: {exc}", file=sys.stderr)
+        try:
+            upsert_comment(
+                base_url=base_url,
+                number=number,
+                token=token,
+                body=(
+                    f"{COMMENT_MARKER}\n## AI Review: Error\n\n"
+                    f"AI review could not complete: {exc}"
+                ),
+                opener=opener,
+            )
+        except Exception as comment_exc:
+            print(
+                f"Warning: could not post failure comment: {comment_exc}",
+                file=sys.stderr,
+            )
         return 1
 
     if review["approved"]:

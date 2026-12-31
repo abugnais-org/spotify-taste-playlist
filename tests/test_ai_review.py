@@ -193,6 +193,132 @@ class AiReviewScriptTest(unittest.TestCase):
         self.assertEqual(len(posted), 1)
         self.assertIn("AI Review: Changes Requested", posted[0])
 
+    def test_build_diff_notes_binary_or_missing_patch(self):
+        diff = self.script.build_diff(
+            [
+                {"filename": "image.png", "status": "added", "patch": None},
+                {"filename": "data.json", "status": "modified"},
+            ]
+        )
+        self.assertIn("image.png (added)", diff)
+        self.assertIn("data.json (modified)", diff)
+        self.assertIn("omitted", diff)
+
+    def test_main_updates_existing_comment_and_paginates_files(self):
+        requests = []
+        review_json = json.dumps(
+            {"approved": True, "summary": "LGTM", "issues": []}
+        )
+        pages = {
+            1: [
+                {"filename": f"f{i}.py", "status": "modified", "patch": "+x"}
+                for i in range(100)
+            ],
+            2: [
+                {"filename": "last.py", "status": "modified", "patch": "+y"}
+            ],
+        }
+
+        def fake_opener(req, timeout=0):
+            method = req.get_method()
+            url = req.full_url
+            data = req.data.decode("utf-8") if req.data else ""
+            requests.append((method, url, data))
+            path = url.split("?", 1)[0]
+            if path.endswith("/pulls/7"):
+                return _FakeResponse({"title": "Big PR", "body": ""})
+            if path.endswith("/pulls/7/files"):
+                query = url.split("?", 1)[1] if "?" in url else ""
+                params = dict(
+                    part.split("=", 1)
+                    for part in query.split("&")
+                    if "=" in part
+                )
+                page = int(params.get("page", "1"))
+                return _FakeResponse(pages.get(page, []))
+            if path.endswith("/issues/7/comments") and method == "GET":
+                return _FakeResponse(
+                    [
+                        {
+                            "id": 99,
+                            "user": {"login": "github-actions[bot]"},
+                            "body": "<!-- ai-review -->\nold",
+                        }
+                    ]
+                )
+            if path.endswith("/issues/comments/99") and method == "PATCH":
+                return _FakeResponse({"id": 99})
+            if url == self.script.OPENCODE_CHAT_URL:
+                return _FakeResponse(
+                    {"choices": [{"message": {"content": review_json}}]}
+                )
+            raise AssertionError(f"unexpected request: {method} {url}")
+
+        env = {
+            "GITHUB_TOKEN": "gh-token",
+            "GITHUB_REPOSITORY": "owner/repo",
+            "PR_NUMBER": "7",
+            "OPENCODE_API_KEY": "oc-key",
+        }
+        with (
+            patch("sys.stdout", new=io.StringIO()),
+            patch("sys.stderr", new=io.StringIO()) as stderr,
+        ):
+            code = self.script.main(env=env, opener=fake_opener)
+
+        self.assertEqual(code, 0, stderr.getvalue())
+        opencode_requests = [
+            data
+            for _, url, data in requests
+            if url == self.script.OPENCODE_CHAT_URL
+        ]
+        self.assertEqual(len(opencode_requests), 1)
+        self.assertIn("last.py", opencode_requests[0])
+        patches = [
+            r for r in requests if r[0] == "PATCH" and r[1].endswith(
+                "/issues/comments/99"
+            )
+        ]
+        self.assertEqual(len(patches), 1)
+        self.assertIn("AI Review: Approved", patches[0][2])
+
+    def test_main_posts_failure_comment_on_api_error(self):
+        posted = []
+
+        def fake_opener(req, timeout=0):
+            method = req.get_method()
+            url = req.full_url
+            data = req.data.decode("utf-8") if req.data else ""
+            path = url.split("?", 1)[0]
+            if path.endswith("/pulls/7"):
+                return _FakeResponse({"title": "Fix", "body": ""})
+            if path.endswith("/pulls/7/files"):
+                return _FakeResponse([{"filename": "a.py", "patch": "+x"}])
+            if path.endswith("/issues/7/comments") and method == "GET":
+                return _FakeResponse([])
+            if path.endswith("/issues/7/comments") and method == "POST":
+                posted.append(data)
+                return _FakeResponse({"id": 3})
+            if url == self.script.OPENCODE_CHAT_URL:
+                raise self.script.URLError("boom")
+            raise AssertionError(f"unexpected request: {method} {url}")
+
+        env = {
+            "GITHUB_TOKEN": "gh-token",
+            "GITHUB_REPOSITORY": "owner/repo",
+            "PR_NUMBER": "7",
+            "OPENCODE_API_KEY": "oc-key",
+        }
+        with (
+            patch("sys.stdout", new=io.StringIO()),
+            patch("sys.stderr", new=io.StringIO()),
+        ):
+            code = self.script.main(env=env, opener=fake_opener)
+
+        self.assertEqual(code, 1)
+        self.assertEqual(len(posted), 1)
+        self.assertIn("AI Review: Error", posted[0])
+
     def test_main_fails_without_opencode_key(self):
         env = {
             "GITHUB_TOKEN": "gh-token",
