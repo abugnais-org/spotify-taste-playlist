@@ -16,25 +16,8 @@ concurrency:
 
 jobs:
   ai-review:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Reject fork pull requests
-        if: github.event.pull_request.head.repo.full_name != github.repository
-        run: |
-          echo "::error::AI review is limited to branches in this repository."
-          exit 1
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.base.sha }}
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.15"
-      - name: Run DeepSeek review
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
-          OPENCODE_MODEL: deepseek-v4.1-flash
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: python3 scripts/ai_review.py
+    uses: abugnais/ai-review-workflow/.github/workflows/review.yml@30b4c5ee640f3d82683619e694b36e7f74076864
+    with:
+      reviewer_ref: 30b4c5ee640f3d82683619e694b36e7f74076864
+    secrets:
+      OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
