@@ -60,6 +60,8 @@ Common flags:
 
 To reuse this reviewer in another repository, copy the caller workflow example from the [`abugnais-org/ai-review-workflow`](https://github.com/abugnais-org/ai-review-workflow) README, rely on the organization-level `OPENCODE_API_KEY` secret shared with all organization repositories, allow `pull_request_target` for `.github/workflows/ai-review.yml` in its Actions policy (required for public repos), and require the `ai-review / ai-review` status check.
 
+The `OPENCODE_API_KEY` is stored as an organization-level Actions secret in `abugnais-org`, so all repositories in the org can use the reviewer without duplicating the key.
+
 ## How it works
 
 - Spotify OAuth uses PKCE; the token is cached at `~/.config/spotify-taste-playlist/token.json`.
