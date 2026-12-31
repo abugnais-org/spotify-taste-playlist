@@ -68,12 +68,12 @@ Do not reintroduce removed flags without an explicit request: `--update` (rename
 ## CI and branch protection
 
 - `.github/workflows/tests.yml` runs lint + unit tests; `.github/workflows/ai-review.yml`
-  has a caller-side fork guard, then calls the reusable `abugnais/ai-review-workflow`
+  has a caller-side fork guard, then calls the reusable `abugnais-org/ai-review-workflow`
   workflow pinned by SHA on `pull_request_target` for same-repo PRs against `main`
-  (no PR code executed), using the `OPENCODE_API_KEY` repository secret.
+  (no PR code executed), using the organization-level `OPENCODE_API_KEY` secret.
 - The required status check context is `ai-review / ai-review` (caller job /
   reusable job); fork PRs fail the guard before the reusable workflow runs.
-- Reviewer script and tests live in `abugnais/ai-review-workflow`; pin both
+- Reviewer script and tests live in `abugnais-org/ai-review-workflow`; pin both
   `uses` and `reviewer_ref` to the same reviewed commit SHA when bumping it.
 - `main` is protected: changes must go through a PR, the required `ai-review / ai-review`
   status check must pass, direct pushes/force pushes/deletions are blocked, and
