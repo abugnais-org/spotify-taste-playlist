@@ -75,7 +75,7 @@ Do not reintroduce removed flags without an explicit request: `--update` (rename
   reusable job); fork PRs fail the guard before the reusable workflow runs.
 - Reviewer script and tests live in `abugnais/ai-review-workflow`; pin both
   `uses` and `reviewer_ref` to the same reviewed commit SHA when bumping it.
-- `main` is protected: changes must go through a PR, the required `ai-review`
+- `main` is protected: changes must go through a PR, the required `ai-review / ai-review`
   status check must pass, direct pushes/force pushes/deletions are blocked, and
   only the repository owner (`abugnais`) can merge.
 
