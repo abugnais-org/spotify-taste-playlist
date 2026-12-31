@@ -53,6 +53,11 @@ Common flags:
 - `--refresh-liked-songs` — ignore the 2-day Liked Songs cache and fetch a fresh list from Spotify
 - `--no-refine-sample`, `--no-browser`, `--logout`
 
+## CI and AI review
+
+- `tests.yml` runs `ruff` and the `unittest` suite on pushes and pull requests.
+- `ai-review.yml` runs `scripts/ai_review.py` from the trusted base branch on pull requests targeting `main`, posting an update-in-place PR comment and failing the required `ai-review` check when DeepSeek requests changes. It needs the `OPENCODE_API_KEY` repository secret; fork PRs are rejected and fail the check.
+
 ## How it works
 
 - Spotify OAuth uses PKCE; the token is cached at `~/.config/spotify-taste-playlist/token.json`.

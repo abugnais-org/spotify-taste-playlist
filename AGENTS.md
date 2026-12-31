@@ -21,6 +21,7 @@ Source layout:
 - `spotify_taste/artifacts.py` — private per-run prompt/suggestion/metadata files.
 - `spotify_taste/models.py` — `Track`, `Suggestion`, `Playlist`, text normalization.
 - `scripts/offline_dry_run.py` — full pipeline debug run without any Spotify calls.
+- `scripts/ai_review.py` — PR code reviewer using OpenCode/DeepSeek; posts one PR comment and exits non-zero on requested changes.
 - `tests/` — `unittest` suite; CI runs only Python 3.15.
 
 ## Setup
@@ -64,6 +65,18 @@ Do not reintroduce removed flags without an explicit request: `--update` (rename
 `--no-artifacts`, `--public`, `--temperature`, `--clean`/`--no-explicit`,
 `--max-track-minutes`, `--max-liked-in-prompt`, `--half-life-days`,
 `--max-per-artist`, `--allow-repeats`, `--import-playlist`.
+
+## CI and branch protection
+
+- `.github/workflows/tests.yml` runs lint + unit tests; `.github/workflows/ai-review.yml`
+  runs the trusted base-branch DeepSeek reviewer on same-repo PRs against `main`
+  (`pull_request_target`, no PR code executed) using the `OPENCODE_API_KEY`
+  repository secret; fork PRs are rejected.
+- `main` is protected: changes must go through a PR, the required `ai-review`
+  status check must pass, direct pushes/force pushes/deletions are blocked, and
+  only the repository owner (`abugnais`) can merge.
+- `scripts/ai_review.py` uses only stdlib `urllib`; tests inject fake openers
+  (no network calls).
 
 ## Offline debugging (no Spotify API calls)
 
