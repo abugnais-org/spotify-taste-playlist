@@ -56,7 +56,7 @@ Common flags:
 ## CI and AI review
 
 - `tests.yml` runs `ruff` and the `unittest` suite on pushes and pull requests.
-- `ai-review.yml` calls the centralized reusable workflow in [`abugnais/ai-review-workflow`](https://github.com/abugnais/ai-review-workflow) pinned to a commit SHA. It runs on `pull_request_target` from the trusted base workflow, posts an update-in-place PR comment, and fails the required `ai-review` check when DeepSeek requests changes. It needs the `OPENCODE_API_KEY` repository secret; fork PRs are rejected.
+- `ai-review.yml` has a caller-side fork guard and then calls the centralized reusable workflow in [`abugnais/ai-review-workflow`](https://github.com/abugnais/ai-review-workflow) pinned to a commit SHA. It runs on `pull_request_target` from the trusted base workflow, posts an update-in-place PR comment, and fails the required `ai-review / ai-review` check (caller job / reusable job) when DeepSeek requests changes. It needs the `OPENCODE_API_KEY` repository secret; fork PRs are rejected by the guard before the reusable workflow is invoked.
 
 ## How it works
 
