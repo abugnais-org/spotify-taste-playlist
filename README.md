@@ -82,3 +82,5 @@ ruff check .   # lint (pip install ruff)
 ```
 
 Both run on GitHub Actions on pushes/PRs to `main` (tests on Python 3.15, plus ruff lint).
+
+This line exists only to exercise the AI review workflow on a dummy pull request.
