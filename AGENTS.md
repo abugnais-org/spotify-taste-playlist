@@ -69,8 +69,9 @@ Do not reintroduce removed flags without an explicit request: `--update` (rename
 ## CI and branch protection
 
 - `.github/workflows/tests.yml` runs lint + unit tests; `.github/workflows/ai-review.yml`
-  runs the DeepSeek reviewer on PRs against `main` using the `OPENCODE_API_KEY`
-  repository secret.
+  runs the trusted base-branch DeepSeek reviewer on same-repo PRs against `main`
+  (`pull_request_target`, no PR code executed) using the `OPENCODE_API_KEY`
+  repository secret; fork PRs are rejected.
 - `main` is protected: changes must go through a PR, the required `ai-review`
   status check must pass, direct pushes/force pushes/deletions are blocked, and
   only the repository owner (`abugnais`) can merge.

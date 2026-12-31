@@ -64,20 +64,43 @@ class AiReviewScriptTest(unittest.TestCase):
         )
         self.assertFalse(review["approved"])
         self.assertEqual(review["issues"][0]["file"], "cli.py")
+        critical = self.script.parse_review(
+            json.dumps(
+                {
+                    "approved": True,
+                    "summary": "Hmm",
+                    "issues": [
+                        {
+                            "file": "cli.py",
+                            "severity": "critical",
+                            "comment": "Must block.",
+                        }
+                    ],
+                }
+            )
+        )
+        self.assertFalse(critical["approved"])
+        self.assertEqual(critical["issues"][0]["severity"], "high")
 
-    def test_build_prompt_includes_metadata_and_truncates_diff(self):
+    def test_build_prompt_includes_metadata_and_fails_closed_on_large_diff(
+        self,
+    ):
         prompt = self.script.build_prompt(
             title="Fix login",
             body="Details",
-            files=[
-                {"filename": "a.py", "status": "modified", "patch": "@@\n+x\n"}
-            ],
-            diff="x" * (self.script.MAX_DIFF_CHARS + 100),
+            files=[{"filename": "a.py", "status": "modified", "patch": "@@\n+x\n"}],
+            diff="@@\n+x\n",
         )
         self.assertIn("Fix login", prompt)
         self.assertIn("Details", prompt)
         self.assertIn("a.py", prompt)
-        self.assertIn("truncated", prompt)
+        with self.assertRaises(ValueError):
+            self.script.build_prompt(
+                title="Fix login",
+                body="Details",
+                files=[],
+                diff="x" * (self.script.MAX_DIFF_CHARS + 100),
+            )
 
     def test_main_posts_comment_and_passes_when_approved(self):
         requests = []

@@ -191,9 +191,10 @@ def build_prompt(
         status = str(entry.get("status") or "modified")
         file_lines.append(f"- {name} ({status})")
     if len(diff) > MAX_DIFF_CHARS:
-        diff_text = diff[:MAX_DIFF_CHARS] + "\n\n[diff truncated]"
-    else:
-        diff_text = diff
+        raise ValueError(
+            f"Diff is too large to review safely ({len(diff)} chars > "
+            f"{MAX_DIFF_CHARS}); split the pull request or review manually."
+        )
     return "\n".join(
         [
             "Review this pull request.",
@@ -208,7 +209,7 @@ def build_prompt(
             "\n".join(file_lines) or "(none)",
             "",
             "DIFF:",
-            diff_text or "(no diff)",
+            diff or "(no diff)",
             "",
             OUTPUT_FORMAT,
         ]
@@ -256,7 +257,7 @@ def parse_review(raw: str) -> dict:
             continue
         severity = str(item.get("severity") or "medium").strip().lower()
         if severity not in {"high", "medium", "low"}:
-            severity = "medium"
+            severity = "high"
         issues.append(
             {
                 "file": str(item.get("file") or "").strip(),
