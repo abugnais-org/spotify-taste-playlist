@@ -277,10 +277,20 @@ class SpotifyClient:
             next_url = page.get("next")
         return name, tracks
 
+    @staticmethod
+    def _escape_search_value(value: str) -> str:
+        """Escape backslashes and double quotes for Spotify field-quoted search syntax.
+
+        Backslashes are escaped first so a trailing backslash cannot escape the
+        closing field quote (e.g. ``track:"foo\"`` would otherwise terminate the
+        phrase early).
+        """
+        return value.replace("\\", "\\\\").replace('"', '\\"')
+
     def search_track(self, title: str, artist: str, limit: int = 5) -> Track | None:
         """Search Spotify for a specific song, respecting the limit<=10 API cap."""
         bounded_limit = max(1, min(limit, MAX_SEARCH_LIMIT))
-        query = f'track:"{title.replace(chr(34), chr(92) + chr(34))}" artist:"{artist.replace(chr(34), chr(92) + chr(34))}"'
+        query = f'track:"{self._escape_search_value(title)}" artist:"{self._escape_search_value(artist)}"'
         data = self._request(
             "GET",
             "/search",
