@@ -280,7 +280,7 @@ class SpotifyClient:
     def search_track(self, title: str, artist: str, limit: int = 5) -> Track | None:
         """Search Spotify for a specific song, respecting the limit<=10 API cap."""
         bounded_limit = max(1, min(limit, MAX_SEARCH_LIMIT))
-        query = f'track:"{title}" artist:"{artist}"'
+        query = f'track:"{title.replace(chr(34), chr(92) + chr(34))}" artist:"{artist.replace(chr(34), chr(92) + chr(34))}"'
         data = self._request(
             "GET",
             "/search",
