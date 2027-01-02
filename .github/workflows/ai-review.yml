@@ -21,9 +21,9 @@ concurrency:
 jobs:
   ai-review:
     if: github.event_name == 'pull_request_target'
-    uses: abugnais-org/ai-review-workflow/.github/workflows/review.yml@bd0b8442854d48f69ca488ee0d08078c4044f95c
+    uses: abugnais-org/ai-review-workflow/.github/workflows/review.yml@a91cf141ea6533dd802dda36a66a6164f0ae5675
     with:
-      reviewer_ref: bd0b8442854d48f69ca488ee0d08078c4044f95c
+      reviewer_ref: a91cf141ea6533dd802dda36a66a6164f0ae5675
     secrets:
       OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
 
@@ -31,12 +31,10 @@ jobs:
     if: >
       (github.event_name == 'pull_request_review_comment' ||
        (github.event_name == 'issue_comment' && github.event.issue.pull_request != null)) &&
-      github.event.comment.user.login != 'github-actions[bot]' &&
       github.event.comment.user.type != 'Bot' &&
-      (contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) ||
-       github.event.comment.user.login == (github.event.pull_request.user.login || github.event.issue.user.login))
-    uses: abugnais-org/ai-review-workflow/.github/workflows/reply.yml@bd0b8442854d48f69ca488ee0d08078c4044f95c
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
+    uses: abugnais-org/ai-review-workflow/.github/workflows/reply.yml@a91cf141ea6533dd802dda36a66a6164f0ae5675
     with:
-      reviewer_ref: bd0b8442854d48f69ca488ee0d08078c4044f95c
+      reviewer_ref: a91cf141ea6533dd802dda36a66a6164f0ae5675
     secrets:
       OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
