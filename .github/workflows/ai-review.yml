@@ -22,9 +22,9 @@ jobs:
       contents: write
       pull-requests: write
       issues: write
-    uses: abugnais-org/ai-review-workflow/.github/workflows/review.yml@564cf95285dd0944a7455c79f4afeca26c239b4a
+    uses: abugnais-org/ai-review-workflow/.github/workflows/review.yml@96fba18a38e8e2d18d5e3826028ab612dec7dba2
     with:
-      reviewer_ref: 564cf95285dd0944a7455c79f4afeca26c239b4a
+      reviewer_ref: 96fba18a38e8e2d18d5e3826028ab612dec7dba2
       reject_forks: true
     secrets:
       OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
@@ -39,9 +39,9 @@ jobs:
       contents: read
       pull-requests: write
       issues: write
-    uses: abugnais-org/ai-review-workflow/.github/workflows/reply.yml@564cf95285dd0944a7455c79f4afeca26c239b4a
+    uses: abugnais-org/ai-review-workflow/.github/workflows/reply.yml@96fba18a38e8e2d18d5e3826028ab612dec7dba2
     with:
-      reviewer_ref: 564cf95285dd0944a7455c79f4afeca26c239b4a
+      reviewer_ref: 96fba18a38e8e2d18d5e3826028ab612dec7dba2
       reject_forks: true
     secrets:
       OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
