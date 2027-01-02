@@ -35,6 +35,10 @@ jobs:
        (github.event_name == 'issue_comment' && github.event.issue.pull_request != null)) &&
       github.event.comment.user.type != 'Bot' &&
       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
     uses: abugnais-org/ai-review-workflow/.github/workflows/reply.yml@564cf95285dd0944a7455c79f4afeca26c239b4a
     with:
       reviewer_ref: 564cf95285dd0944a7455c79f4afeca26c239b4a
