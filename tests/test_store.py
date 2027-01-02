@@ -61,6 +61,11 @@ class TasteStoreTest(unittest.TestCase):
         cached = self.store.get_search_cache("Song (Remastered)", "the artist")
         self.assertEqual(cached, self.track)
 
+    def test_search_cache_matches_remastered_titles_on_write_and_read(self):
+        self.store.put_search_cache("Song (Remastered)", "The Artist", self.track)
+
+        self.assertEqual(self.store.get_search_cache("Song", "the artist"), self.track)
+
     def test_search_cache_ignores_corrupted_artists_json(self):
         self.store.put_search_cache("Song", "Artist", self.track)
         conn = sqlite3.connect(self.store.path)
