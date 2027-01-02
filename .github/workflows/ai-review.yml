@@ -21,9 +21,9 @@ concurrency:
 jobs:
   ai-review:
     if: github.event_name == 'pull_request_target'
-    uses: abugnais-org/ai-review-workflow/.github/workflows/review.yml@d9e77363c0577efbb0270787954f58107157bb2f
+    uses: abugnais-org/ai-review-workflow/.github/workflows/review.yml@981a8dee4d3bd6ad6b443d9700f798228dd7786b
     with:
-      reviewer_ref: d9e77363c0577efbb0270787954f58107157bb2f
+      reviewer_ref: 981a8dee4d3bd6ad6b443d9700f798228dd7786b
       reject_forks: true
     secrets:
       OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
@@ -34,9 +34,9 @@ jobs:
        (github.event_name == 'issue_comment' && github.event.issue.pull_request != null)) &&
       github.event.comment.user.type != 'Bot' &&
       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
-    uses: abugnais-org/ai-review-workflow/.github/workflows/reply.yml@d9e77363c0577efbb0270787954f58107157bb2f
+    uses: abugnais-org/ai-review-workflow/.github/workflows/reply.yml@981a8dee4d3bd6ad6b443d9700f798228dd7786b
     with:
-      reviewer_ref: d9e77363c0577efbb0270787954f58107157bb2f
+      reviewer_ref: 981a8dee4d3bd6ad6b443d9700f798228dd7786b
       reject_forks: true
     secrets:
       OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
