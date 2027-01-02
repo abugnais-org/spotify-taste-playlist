@@ -340,7 +340,7 @@ class TasteStore:
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
-                        normalize_title(title),
+                        normalize_text(title),
                         normalize_text(artist),
                         track.id,
                         track.uri,
