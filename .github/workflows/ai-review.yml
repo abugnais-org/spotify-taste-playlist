@@ -16,14 +16,14 @@ permissions:
 
 concurrency:
   group: ai-review-${{ github.event.pull_request.number || github.event.issue.number }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request_target' }}
 
 jobs:
   ai-review:
     if: github.event_name == 'pull_request_target'
-    uses: abugnais-org/ai-review-workflow/.github/workflows/review.yml@d372e8a284770efab1c3a417806d0b8374f7ccae
+    uses: abugnais-org/ai-review-workflow/.github/workflows/review.yml@886035ff9f1eca3c2f19b5a3faa2726cbf6ee908
     with:
-      reviewer_ref: d372e8a284770efab1c3a417806d0b8374f7ccae
+      reviewer_ref: 886035ff9f1eca3c2f19b5a3faa2726cbf6ee908
     secrets:
       OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
 
@@ -33,8 +33,8 @@ jobs:
        (github.event_name == 'issue_comment' && github.event.issue.pull_request != null)) &&
       github.event.comment.user.login != 'github-actions[bot]' &&
       github.event.comment.user.type != 'Bot'
-    uses: abugnais-org/ai-review-workflow/.github/workflows/reply.yml@d372e8a284770efab1c3a417806d0b8374f7ccae
+    uses: abugnais-org/ai-review-workflow/.github/workflows/reply.yml@886035ff9f1eca3c2f19b5a3faa2726cbf6ee908
     with:
-      reviewer_ref: d372e8a284770efab1c3a417806d0b8374f7ccae
+      reviewer_ref: 886035ff9f1eca3c2f19b5a3faa2726cbf6ee908
     secrets:
       OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
